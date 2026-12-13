@@ -621,6 +621,35 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- Taskbar Pill Position -->
+                        <Grid Margin="0,0,0,8"
+                              Visibility="{Binding ShowTaskbarWidget, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Pill position"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <RadioButton Content="Near Tray"
+                                             GroupName="TaskbarPillPosChoice"
+                                             Style="{StaticResource CompactChipStyle}"
+                                             IsChecked="{Binding IsTaskbarWidgetNearTray, Mode=OneWay}"
+                                             Command="{Binding SetTaskbarWidgetPositionCommand}"
+                                             CommandParameter="NearTray"
+                                             Margin="0,0,4,0" />
+                                <RadioButton Content="Left"
+                                             GroupName="TaskbarPillPosChoice"
+                                             Style="{StaticResource CompactChipStyle}"
+                                             IsChecked="{Binding IsTaskbarWidgetLeft, Mode=OneWay}"
+                                             Command="{Binding SetTaskbarWidgetPositionCommand}"
+                                             CommandParameter="Left" />
+                            </StackPanel>
+                        </Grid>
+
                         <!-- Low-Quota Alert -->
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
@@ -726,12 +755,19 @@
                             </StackPanel>
                         </Grid>
 
+                        <CheckBox Content="Show taskbar pill (5h &amp; Weekly)"
+                                  IsChecked="{Binding ShowTaskbarWidget}"
+                                  Foreground="{DynamicResource TextPrimaryBrush}"
+                                  FontSize="12"
+                                  Cursor="Hand"
+                                  Margin="0,2,0,6" />
+
                         <CheckBox Content="Notify when quota resets"
                                   IsChecked="{Binding NotifyOnQuotaReset}"
                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                   FontSize="12"
                                   Cursor="Hand"
-                                  Margin="0,2,0,6" />
+                                  Margin="0,0,0,6" />
 
                         <CheckBox Content="Watch agy activity (real-time)"
                                   IsChecked="{Binding WatchCliActivity}"

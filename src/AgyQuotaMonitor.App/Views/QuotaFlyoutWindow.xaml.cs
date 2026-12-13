@@ -14,6 +14,7 @@ internal partial class QuotaFlyoutWindow : Window
     private readonly ThemeManager _themeManager;
     private readonly DispatcherTimer _countdownTimer;
     private readonly bool _autoHideOnDeactivate;
+    private Rect? _anchorDipRect;
 
     public QuotaFlyoutWindow(FlyoutViewModel viewModel, ThemeManager themeManager, bool autoHideOnDeactivate = true)
     {
@@ -58,8 +59,9 @@ internal partial class QuotaFlyoutWindow : Window
 
     public DateTimeOffset LastDeactivatedUtc { get; private set; } = DateTimeOffset.MinValue;
 
-    public void ShowFlyout()
+    public void ShowFlyout(Rect? anchorDipRect = null)
     {
+        _anchorDipRect = anchorDipRect;
         _viewModel.TickCountdowns();
         _viewModel.OnFlyoutOpened();
         if (!IsVisible)
@@ -89,10 +91,13 @@ internal partial class QuotaFlyoutWindow : Window
         var height = ActualHeight > 0 ? ActualHeight : 320;
         const double margin = 12.0;
 
-        var left = workArea.Right - width - margin;
+        var left = _anchorDipRect.HasValue
+            ? _anchorDipRect.Value.Left + ((_anchorDipRect.Value.Width - width) / 2.0)
+            : workArea.Right - width - margin;
         var top = workArea.Bottom - height - margin;
 
-        Left = Math.Max(workArea.Left + margin, left);
+        var maxLeft = Math.Max(workArea.Left + margin, workArea.Right - width - margin);
+        Left = Math.Clamp(left, workArea.Left + margin, maxLeft);
         Top = Math.Max(workArea.Top + margin, top);
     }
 

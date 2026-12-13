@@ -58,6 +58,15 @@ public sealed record QuotaSnapshot(
         return fiveHourBuckets.Count > 0 ? fiveHourBuckets[0] : GetLowestBucket();
     }
 
+    public QuotaBucket? GetLowestWeeklyBucket()
+    {
+        return Groups
+            .SelectMany(g => g.Buckets)
+            .Where(b => string.Equals(b.Window, "weekly", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(b => b.RemainingFraction)
+            .FirstOrDefault();
+    }
+
     public QuotaBucket? GetLowestBucket()
     {
         return Groups

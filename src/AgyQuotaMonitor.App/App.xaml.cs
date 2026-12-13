@@ -32,9 +32,12 @@ public partial class App : Application
     private AgyActivityWatcher? _activityWatcher;
     private FlyoutViewModel? _flyoutViewModel;
     private QuotaFlyoutWindow? _flyoutWindow;
+    private TaskbarWidgetViewModel? _taskbarWidgetViewModel;
+    private TaskbarWidgetWindow? _taskbarWidgetWindow;
 
     private Forms.NotifyIcon? _notifyIcon;
     private Drawing.Icon? _activeTrayIcon;
+    private Forms.ToolStripMenuItem? _taskbarPillMenuItem;
     private Forms.ToolStripMenuItem? _startupMenuItem;
     private Forms.ToolStripMenuItem? _autoRefreshMenu;
 
@@ -84,6 +87,27 @@ public partial class App : Application
             hasSessionThemeOverride: sessionTheme.HasValue);
 
         _flyoutWindow = new QuotaFlyoutWindow(_flyoutViewModel, _themeManager, autoHideOnDeactivate: !isPinned);
+
+        _taskbarWidgetViewModel = new TaskbarWidgetViewModel();
+        _taskbarWidgetWindow = new TaskbarWidgetWindow(
+            _taskbarWidgetViewModel,
+            anchorRect => ToggleFlyout(anchorRect),
+            () => _ = _monitorService?.RefreshNowAsync(),
+            pos =>
+            {
+                if (_monitorService is not null)
+                {
+                    _monitorService.UpdateSettings(_monitorService.Settings with { TaskbarWidgetPosition = pos });
+                }
+            },
+            () =>
+            {
+                if (_monitorService is not null)
+                {
+                    _monitorService.UpdateSettings(_monitorService.Settings with { ShowTaskbarWidget = false });
+                }
+            },
+            () => Shutdown(0));
 
         InitializeTrayIcon();
         SyncTrayState();
@@ -232,11 +256,22 @@ public partial class App : Application
             }
         };
 
+        _taskbarPillMenuItem = new Forms.ToolStripMenuItem("Show Taskbar Pill");
+        _taskbarPillMenuItem.Click += (_, _) =>
+        {
+            if (_monitorService is not null)
+            {
+                var next = !_monitorService.Settings.ShowTaskbarWidget;
+                _monitorService.UpdateSettings(_monitorService.Settings with { ShowTaskbarWidget = next });
+            }
+        };
+
         var exitItem = new Forms.ToolStripMenuItem("Exit");
         exitItem.Click += (_, _) => Shutdown(0);
 
         contextMenu.Items.Add(showItem);
         contextMenu.Items.Add(refreshItem);
+        contextMenu.Items.Add(_taskbarPillMenuItem);
         contextMenu.Items.Add(_autoRefreshMenu);
         contextMenu.Items.Add(_startupMenuItem);
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
@@ -258,7 +293,7 @@ public partial class App : Application
         };
     }
 
-    private void ToggleFlyout()
+    private void ToggleFlyout(Rect? anchorDipRect = null)
     {
         if (_flyoutWindow is null)
         {
@@ -277,7 +312,7 @@ public partial class App : Application
             return;
         }
 
-        _flyoutWindow.ShowFlyout();
+        _flyoutWindow.ShowFlyout(anchorDipRect);
     }
 
     private void SyncTrayState()
@@ -309,6 +344,16 @@ public partial class App : Application
         {
             _startupMenuItem.Checked = _monitorService.Settings.LaunchAtStartup;
         }
+
+        if (_taskbarPillMenuItem is not null)
+        {
+            _taskbarPillMenuItem.Checked = _monitorService.Settings.ShowTaskbarWidget;
+        }
+
+        _taskbarWidgetViewModel?.SyncFromService(_monitorService);
+        _taskbarWidgetWindow?.ApplySettings(
+            _monitorService.Settings.ShowTaskbarWidget,
+            _monitorService.Settings.TaskbarWidgetPosition);
 
         if (_autoRefreshMenu is not null)
         {
@@ -380,6 +425,7 @@ public partial class App : Application
         _ipcCts?.Dispose();
 
         _activityWatcher?.Dispose();
+        _taskbarWidgetWindow?.ShutdownWidget();
 
         if (_notifyIcon is not null)
         {

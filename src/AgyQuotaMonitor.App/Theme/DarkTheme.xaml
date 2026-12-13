@@ -16,4 +16,7 @@
     <SolidColorBrush x:Key="ErrorBannerBorderBrush" Color="#FC8181" />
     <SolidColorBrush x:Key="PrimaryBtnBgBrush" Color="#4FD1C5" />
     <SolidColorBrush x:Key="PrimaryBtnFgBrush" Color="#111827" />
+    <SolidColorBrush x:Key="TaskbarPillBgBrush" Color="#1E222A" />
+    <SolidColorBrush x:Key="TaskbarPillHoverBrush" Color="#282E38" />
+    <SolidColorBrush x:Key="TaskbarPillBorderBrush" Color="#363D4D" />
 </ResourceDictionary>

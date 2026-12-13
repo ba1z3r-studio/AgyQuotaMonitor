@@ -19,6 +19,12 @@ public enum TrayIconStyle
     Gauge
 }
 
+public enum TaskbarWidgetPosition
+{
+    NearTray,
+    Left
+}
+
 public sealed record AppSettings
 {
     public const int SmartPollInterval = -1;
@@ -39,6 +45,8 @@ public sealed record AppSettings
     public bool ExportStatusJson { get; init; } = true;
     public bool CheckForUpdates { get; init; } = true;
     public string? CustomAgyPath { get; init; } = null;
+    public bool ShowTaskbarWidget { get; init; } = true;
+    public TaskbarWidgetPosition TaskbarWidgetPosition { get; init; } = TaskbarWidgetPosition.NearTray;
 
     public AppSettings Normalize()
     {
@@ -48,6 +56,7 @@ public sealed record AppSettings
         var theme = Enum.IsDefined(Theme) ? Theme : ThemePreference.System;
         var displayMode = Enum.IsDefined(DisplayMode) ? DisplayMode : UsageDisplayMode.Remaining;
         var trayStyle = Enum.IsDefined(TrayStyle) ? TrayStyle : TrayIconStyle.Badge;
+        var taskbarPosition = Enum.IsDefined(TaskbarWidgetPosition) ? TaskbarWidgetPosition : TaskbarWidgetPosition.NearTray;
         var customPath = string.IsNullOrWhiteSpace(CustomAgyPath) ? null : CustomAgyPath.Trim();
 
         return this with
@@ -58,6 +67,7 @@ public sealed record AppSettings
             Theme = theme,
             DisplayMode = displayMode,
             TrayStyle = trayStyle,
+            TaskbarWidgetPosition = taskbarPosition,
             CustomAgyPath = customPath
         };
     }

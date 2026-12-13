@@ -117,6 +117,13 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
                 SelectedTrayStyle = style;
             }
         });
+        SetTaskbarWidgetPositionCommand = new RelayCommand(param =>
+        {
+            if (param is string s && Enum.TryParse<TaskbarWidgetPosition>(s, out var pos))
+            {
+                SelectedTaskbarWidgetPosition = pos;
+            }
+        });
 
         SyncFromService();
     }
@@ -139,6 +146,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public RelayCommand SetCriticalThresholdCommand { get; }
     public RelayCommand SetDisplayModeCommand { get; }
     public RelayCommand SetTrayStyleCommand { get; }
+    public RelayCommand SetTaskbarWidgetPositionCommand { get; }
 
     public string HeaderSubtitle => "Active agy account";
 
@@ -326,6 +334,37 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public bool IsTrayBadge => SelectedTrayStyle == TrayIconStyle.Badge;
     public bool IsTrayGauge => SelectedTrayStyle == TrayIconStyle.Gauge;
 
+    public bool ShowTaskbarWidget
+    {
+        get => _monitor.Settings.ShowTaskbarWidget;
+        set
+        {
+            if (_monitor.Settings.ShowTaskbarWidget != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { ShowTaskbarWidget = value });
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public TaskbarWidgetPosition SelectedTaskbarWidgetPosition
+    {
+        get => _monitor.Settings.TaskbarWidgetPosition;
+        set
+        {
+            if (_monitor.Settings.TaskbarWidgetPosition != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { TaskbarWidgetPosition = value });
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsTaskbarWidgetNearTray));
+                OnPropertyChanged(nameof(IsTaskbarWidgetLeft));
+            }
+        }
+    }
+
+    public bool IsTaskbarWidgetNearTray => SelectedTaskbarWidgetPosition == TaskbarWidgetPosition.NearTray;
+    public bool IsTaskbarWidgetLeft => SelectedTaskbarWidgetPosition == TaskbarWidgetPosition.Left;
+
     public bool WatchCliActivity
     {
         get => _monitor.Settings.WatchCliActivity;
@@ -479,6 +518,10 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(SelectedTrayStyle));
         OnPropertyChanged(nameof(IsTrayBadge));
         OnPropertyChanged(nameof(IsTrayGauge));
+        OnPropertyChanged(nameof(ShowTaskbarWidget));
+        OnPropertyChanged(nameof(SelectedTaskbarWidgetPosition));
+        OnPropertyChanged(nameof(IsTaskbarWidgetNearTray));
+        OnPropertyChanged(nameof(IsTaskbarWidgetLeft));
         OnPropertyChanged(nameof(WatchCliActivity));
         OnPropertyChanged(nameof(ExportStatusJson));
         OnPropertyChanged(nameof(CheckForUpdates));
