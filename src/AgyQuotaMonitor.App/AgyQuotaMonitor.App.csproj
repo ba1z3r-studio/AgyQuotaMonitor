@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <AssemblyName>AgyQuotaMonitor</AssemblyName>
+    <Version>1.0.0</Version>
+    <Product>Antigravity Quota Monitor</Product>
+    <Company>ba1z3r-studio</Company>
+    <FileDescription>Background Windows tray monitor for Antigravity account quota</FileDescription>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgyQuotaMonitor.Core\AgyQuotaMonitor.Core.csproj" />
+  </ItemGroup>
+
+</Project>

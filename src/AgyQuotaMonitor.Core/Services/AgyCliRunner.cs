@@ -1,0 +1,136 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace AgyQuotaMonitor.Core.Services;
+
+public sealed class AgyCliRunner : IAgyCliRunner
+{
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
+
+    public static string? ResolveExecutablePath(string? customExecutablePath)
+    {
+        if (!string.IsNullOrWhiteSpace(customExecutablePath) && File.Exists(customExecutablePath))
+        {
+            return customExecutablePath;
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localAppData))
+        {
+            var defaultPath = Path.Combine(localAppData, "agy", "bin", "agy.exe");
+            if (File.Exists(defaultPath))
+            {
+                return defaultPath;
+            }
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                try
+                {
+                    var candidate = Path.Combine(dir.Trim(), "agy.exe");
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+                catch
+                {
+                    // Ignore malformed PATH entries
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<AgyCliResult> FetchUsageJsonAsync(string? customExecutablePath, CancellationToken cancellationToken)
+    {
+        var exePath = ResolveExecutablePath(customExecutablePath);
+        if (exePath is null)
+        {
+            return AgyCliResult.Failure("agy.exe not found. Ensure Antigravity CLI is installed at %LOCALAPPDATA%\\agy\\bin\\agy.exe or on PATH.");
+        }
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = exePath,
+            Arguments = "usage --json",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        using var process = new Process { StartInfo = startInfo };
+
+        try
+        {
+            if (!process.Start())
+            {
+                return AgyCliResult.Failure("Failed to start agy.exe process.");
+            }
+        }
+        catch (Exception ex)
+        {
+            return AgyCliResult.Failure($"Unable to launch agy.exe: {ex.Message}");
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(DefaultTimeout);
+
+        try
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+
+            if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(stdout))
+            {
+                var errDetail = string.IsNullOrWhiteSpace(stderr)
+                    ? $"agy usage exited with code {process.ExitCode}."
+                    : stderr.Trim();
+                return AgyCliResult.Failure(errDetail, process.ExitCode, stdout, stderr);
+            }
+
+            return AgyCliResult.Success(process.ExitCode, stdout, stderr);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcess(process);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return AgyCliResult.Failure("Quota check was cancelled.");
+            }
+            return AgyCliResult.Failure("agy usage timed out after 15 seconds.");
+        }
+        catch (Exception ex)
+        {
+            TryKillProcess(process);
+            return AgyCliResult.Failure($"Error reading agy usage output: {ex.Message}");
+        }
+    }
+
+    private static void TryKillProcess(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // Ignore race if process already exited
+        }
+    }
+}

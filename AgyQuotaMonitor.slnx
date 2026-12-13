@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/AgyQuotaMonitor.Core/AgyQuotaMonitor.Core.csproj" />
+  <Project Path="src/AgyQuotaMonitor.App/AgyQuotaMonitor.App.csproj" />
+  <Project Path="tests/AgyQuotaMonitor.Core.Tests/AgyQuotaMonitor.Core.Tests.csproj" />
+</Solution>

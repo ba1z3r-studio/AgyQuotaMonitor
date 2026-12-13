@@ -1,0 +1,19 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="WindowBgBrush" Color="#F7F8FA" />
+    <SolidColorBrush x:Key="SurfaceBgBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#ECEFF4" />
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#D1D5DB" />
+    <SolidColorBrush x:Key="ControlBorderBrush" Color="#6B7280" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#111827" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#4B5563" />
+    <SolidColorBrush x:Key="HealthyBrush" Color="#0F766E" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#B45309" />
+    <SolidColorBrush x:Key="CriticalBrush" Color="#B91C1C" />
+    <SolidColorBrush x:Key="FocusRingBrush" Color="#0F766E" />
+    <SolidColorBrush x:Key="BarTrackBrush" Color="#E5E7EB" />
+    <SolidColorBrush x:Key="ErrorBannerBgBrush" Color="#FEF2F2" />
+    <SolidColorBrush x:Key="ErrorBannerBorderBrush" Color="#B91C1C" />
+    <SolidColorBrush x:Key="PrimaryBtnBgBrush" Color="#0F766E" />
+    <SolidColorBrush x:Key="PrimaryBtnFgBrush" Color="#FFFFFF" />
+</ResourceDictionary>

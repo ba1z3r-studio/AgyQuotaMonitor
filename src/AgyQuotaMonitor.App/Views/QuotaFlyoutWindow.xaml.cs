@@ -1,0 +1,128 @@
+using System;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using AgyQuotaMonitor.App.Interop;
+using AgyQuotaMonitor.App.Theme;
+using AgyQuotaMonitor.App.ViewModels;
+
+namespace AgyQuotaMonitor.App.Views;
+
+internal partial class QuotaFlyoutWindow : Window
+{
+    private readonly FlyoutViewModel _viewModel;
+    private readonly ThemeManager _themeManager;
+    private readonly DispatcherTimer _countdownTimer;
+    private readonly bool _autoHideOnDeactivate;
+
+    public QuotaFlyoutWindow(FlyoutViewModel viewModel, ThemeManager themeManager, bool autoHideOnDeactivate = true)
+    {
+        InitializeComponent();
+        _viewModel = viewModel;
+        _themeManager = themeManager;
+        _autoHideOnDeactivate = autoHideOnDeactivate;
+        DataContext = _viewModel;
+
+        _countdownTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(30)
+        };
+        _countdownTimer.Tick += (_, _) => _viewModel.TickCountdowns();
+
+        SourceInitialized += (_, _) =>
+        {
+            DwmWindowHelper.ApplyWindowChrome(this, _themeManager.IsDarkActive);
+            PositionNearTaskbar();
+        };
+
+        SizeChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                PositionNearTaskbar();
+            }
+        };
+
+        Deactivated += (_, _) =>
+        {
+            if (_autoHideOnDeactivate)
+            {
+                LastDeactivatedUtc = DateTimeOffset.UtcNow;
+                HideFlyout();
+            }
+        };
+
+        PreviewKeyDown += OnPreviewKeyDown;
+        _themeManager.ThemeApplied += OnThemeApplied;
+    }
+
+    public DateTimeOffset LastDeactivatedUtc { get; private set; } = DateTimeOffset.MinValue;
+
+    public void ShowFlyout()
+    {
+        _viewModel.TickCountdowns();
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        UpdateLayout();
+        PositionNearTaskbar();
+        Activate();
+        _countdownTimer.Start();
+    }
+
+    public void HideFlyout()
+    {
+        _countdownTimer.Stop();
+        if (IsVisible)
+        {
+            Hide();
+        }
+    }
+
+    private void PositionNearTaskbar()
+    {
+        var workArea = SystemParameters.WorkArea;
+        var width = ActualWidth > 0 ? ActualWidth : Width;
+        var height = ActualHeight > 0 ? ActualHeight : 320;
+        const double margin = 12.0;
+
+        var left = workArea.Right - width - margin;
+        var top = workArea.Bottom - height - margin;
+
+        Left = Math.Max(workArea.Left + margin, left);
+        Top = Math.Max(workArea.Top + margin, top);
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            if (_viewModel.IsSettingsOpen)
+            {
+                _viewModel.IsSettingsOpen = false;
+            }
+            else
+            {
+                HideFlyout();
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F5 || (e.Key == Key.R && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control))
+        {
+            if (_viewModel.RefreshNowCommand.CanExecute(null))
+            {
+                _viewModel.RefreshNowCommand.Execute(null);
+            }
+            e.Handled = true;
+        }
+    }
+
+    private void OnThemeApplied(object? sender, bool isDark)
+    {
+        DwmWindowHelper.ApplyWindowChrome(this, isDark);
+    }
+}
