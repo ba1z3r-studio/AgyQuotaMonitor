@@ -17,23 +17,24 @@ Stop opening a terminal just to check how much Antigravity quota you have left. 
 
 ## What It Does
 
-- **Lives quietly in your taskbar tray:** Sits inside the hidden icons menu (`^`) with a live percentage badge (and you can drag it onto the main taskbar if you want it always visible).
-- **1-click quota breakdown:** Click the tray icon to see your **5-Hour Limit** and **Weekly Limit** for both Gemini and Claude/GPT models, color-coded health status (`Healthy`, `Low`, `Critical`), and local reset countdowns.
-- **Hover tooltip summary:** Hover your mouse over the tray icon for a quick glance without even opening the flyout.
-- **Starts with Windows:** Keep it enabled during install (or toggle it anytime) so monitoring resumes automatically after every reboot.
-- **Adapts to your setup:** Follows your Windows Light/Dark theme automatically (or switch manually), lets you pick your refresh interval (`Manual`, `1m`, `5m`, `15m`, `30m`), and sends a one-time alert if your quota drops below `20%` or `10%`.
-- **Keyboard friendly:** Press `F5` or `Ctrl+R` to refresh, `Esc` to close, and `Tab` to move through every control.
+- **Lives quietly in your taskbar tray:** Sits inside the hidden icons menu (`^`) with a live **Badge** or **240° Radial Fuel Gauge** icon (and you can drag it onto the main taskbar if you want it always visible).
+- **1-click quota breakdown + burn analytics:** Click the tray icon to see your **5-Hour Limit** and **Weekly Limit** for both Gemini and Claude/GPT models, color-coded health status (`Healthy`, `Low`, `Critical`), local reset countdowns, **burn-rate pace indicators** (`On pace`, `Burning fast`, or depletion ETA), and **mini usage sparklines**.
+- **Real-time smart monitoring:** Automatically refreshes when you finish an `agy` turn (via passive directory activity watching), right when a reset window expires, on laptop wake-from-sleep, or when opening the flyout — plus **Smart (Auto)** adaptive cadence that speeds up to `1m` during active use and backs off when idle or on battery.
+- **Used or Remaining mode:** Switch anytime between **Remaining %** (`100%` down to `0%`) and **Used %** (`0%` up to `100%`) across the flyout, tray icon, and tooltip.
+- **Two-stage & reset alerts:** Get one-time balloon notifications for **Low** (`20%`/`10%`), **Critical** (`10%`/`5%`), and **Quota Reset** recovery, plus a passive check for new GitHub releases.
+- **Local `status.json` export:** Writes machine-readable `%LOCALAPPDATA%\AgyQuotaMonitor\status.json` on each refresh for shell prompts, Stream Deck, or OBS without spawning `agy.exe`.
+- **Starts with Windows & keyboard friendly:** Keep startup enabled during install (or toggle it anytime), follow Windows Light/Dark theme automatically, and press `F5`/`Ctrl+R` to refresh, `Esc` to close, or `Tab` to move through every control.
 
 ## Quick Install (Windows 10 / 11)
 
-1. Download **`AgyQuotaMonitor-Setup-v1.0.1.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
+1. Download **`AgyQuotaMonitor-Setup-v1.1.0.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
 2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\AgyQuotaMonitor\` (no admin prompt required).
 3. Leave **"Start Antigravity Quota Monitor automatically when Windows starts"** checked so it runs in the background after restarts.
 4. Need to remove it later? Uninstall **Antigravity Quota Monitor** anytime from **Windows Settings > Apps > Installed apps**.
 
 ### Portable Option (No Installer)
 
-Prefer not to install anything? Download **`AgyQuotaMonitor-v1.0.1-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
+Prefer not to install anything? Download **`AgyQuotaMonitor-v1.1.0-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
 
 ### Requirements
 
@@ -43,12 +44,12 @@ Prefer not to install anything? Download **`AgyQuotaMonitor-v1.0.1-win-x64.zip`*
 ## Privacy & Trust (VirusTotal Verified)
 
 - **No password or token access:** The app never reads Antigravity credential, cookie, or session files. It runs your own local `agy.exe usage --json` silently inside a headless Windows Pseudo Console (`ConPTY`) with Job Object child cleanup — zero flashing terminal windows, zero Admin/UAC prompts, and zero lingering background processes.
-- **Local storage only:** Your preferences (`settings.json`) and last quota snapshot (`cache.json`) stay on your PC under `%LOCALAPPDATA%\AgyQuotaMonitor\`.
+- **Local storage only:** Your preferences (`settings.json`), last quota snapshot (`cache.json`), 7-day rolling history (`history.json`), and optional status export (`status.json`) stay on your PC under `%LOCALAPPDATA%\AgyQuotaMonitor\`.
 - **Open source & scanned:** Every release is built from this public source code and scanned on VirusTotal:
-  - **Portable ZIP** (`AgyQuotaMonitor-v1.0.1-win-x64.zip`, `0/64` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/fb8e349b847951b8dfa22a9259653dc5070c89677a7192a0b9107b207321b934)
-    - SHA-256: `FB8E349B847951B8DFA22A9259653DC5070C89677A7192A0B9107B207321B934`
-  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.0.1.exe`, `0/68` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/7fd9a8c2dcb7512716e6df2790e16612b304fccac0dd85f4a7379112cab6595e)
-    - SHA-256: `7FD9A8C2DCB7512716E6DF2790E16612B304FCCAC0DD85F4A7379112CAB6595E`
+  - **Portable ZIP** (`AgyQuotaMonitor-v1.1.0-win-x64.zip`, `0` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/312807124a3ea9d481775a58b8063e3dd9787af4ec36ad23a66166b083df5b11)
+    - SHA-256: `312807124A3EA9D481775A58B8063E3DD9787AF4EC36AD23A66166B083DF5B11`
+  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.1.0.exe`, `0/68` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/90ce82eda98e50672675a909d713d6b43682c0962386458a4ba11fc1d7613fa9)
+    - SHA-256: `90CE82EDA98E50672675A909D713D6B43682C0962386458A4BA11FC1D7613FA9`
 
 ## Build & Test From Source
 

@@ -11,6 +11,7 @@ using AgyQuotaMonitor.App.Views;
 using AgyQuotaMonitor.Core.Formatting;
 using AgyQuotaMonitor.Core.Models;
 using AgyQuotaMonitor.Core.Services;
+using Microsoft.Win32;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
@@ -24,9 +25,11 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _showFlyoutEvent;
     private CancellationTokenSource? _ipcCts;
+    private CancellationTokenSource? _updateCheckCts;
 
     private ThemeManager? _themeManager;
     private QuotaMonitorService? _monitorService;
+    private AgyActivityWatcher? _activityWatcher;
     private FlyoutViewModel? _flyoutViewModel;
     private QuotaFlyoutWindow? _flyoutWindow;
 
@@ -38,6 +41,9 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        DispatcherUnhandledException += (_, args) => { args.Handled = true; };
+        TaskScheduler.UnobservedTaskException += (_, args) => args.SetObserved();
 
         _singleInstanceMutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
         if (!createdNew)
@@ -55,12 +61,18 @@ public partial class App : Application
         var sessionTheme = ParseThemeArg(e.Args);
 
         var settingsStore = new SettingsStore();
-        _monitorService = new QuotaMonitorService(new AgyCliRunner(), settingsStore);
+        _monitorService = new QuotaMonitorService(
+            new AgyCliRunner(),
+            settingsStore,
+            isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
+            appVersion: "1.1.0");
+
         var registryStartupEnabled = StartupManager.IsEnabled();
         if (_monitorService.Settings.LaunchAtStartup != registryStartupEnabled)
         {
             _monitorService.UpdateSettings(_monitorService.Settings with { LaunchAtStartup = registryStartupEnabled });
         }
+
         _themeManager = new ThemeManager();
         _themeManager.ApplyTheme(sessionTheme ?? _monitorService.Settings.Theme);
 
@@ -76,10 +88,17 @@ public partial class App : Application
         InitializeTrayIcon();
         SyncTrayState();
 
+        _activityWatcher = new AgyActivityWatcher();
+        _activityWatcher.ActivityDetected += (_, _) => _ = _monitorService?.RefreshNowAsync();
+        SyncActivityWatcher();
+
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
         _monitorService.StateChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             _flyoutViewModel?.SyncFromService();
             SyncTrayState();
+            SyncActivityWatcher();
         });
 
         _monitorService.LowQuotaAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
@@ -91,12 +110,84 @@ public partial class App : Application
                 Forms.ToolTipIcon.Warning);
         });
 
+        _monitorService.CriticalQuotaAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
+        {
+            _notifyIcon?.ShowBalloonTip(
+                6000,
+                "Antigravity Quota Critical",
+                $"{group.Name} ({bucket.WindowLabel}) dropped to {bucket.RemainingPercent}% remaining.",
+                Forms.ToolTipIcon.Error);
+        });
+
+        _monitorService.QuotaResetAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
+        {
+            _notifyIcon?.ShowBalloonTip(
+                4500,
+                "Antigravity Quota Reset",
+                $"{group.Name} ({bucket.WindowLabel}) has reset ({bucket.RemainingPercent}% available).",
+                Forms.ToolTipIcon.Info);
+        });
+
         _monitorService.Start();
+        StartPassiveUpdateCheck();
 
         if (showOnLaunch)
         {
             _flyoutWindow.ShowFlyout();
         }
+    }
+
+    private void SyncActivityWatcher()
+    {
+        if (_activityWatcher is null || _monitorService is null)
+        {
+            return;
+        }
+
+        if (_monitorService.Settings.WatchCliActivity)
+        {
+            _activityWatcher.Start();
+        }
+        else
+        {
+            _activityWatcher.Stop();
+        }
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            _ = _monitorService?.RefreshNowAsync();
+        }
+    }
+
+    private void StartPassiveUpdateCheck()
+    {
+        if (_monitorService is null || !_monitorService.Settings.CheckForUpdates)
+        {
+            return;
+        }
+
+        _updateCheckCts = new CancellationTokenSource();
+        var token = _updateCheckCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                var checker = new GitHubUpdateChecker();
+                var update = await checker.CheckForUpdateAsync(new Version(1, 1, 0), token).ConfigureAwait(false);
+                if (update is not null && !token.IsCancellationRequested)
+                {
+                    _ = Dispatcher.BeginInvoke(() => _flyoutViewModel?.SetAvailableUpdate(update));
+                }
+            }
+            catch
+            {
+                // Passive check should never interrupt startup
+            }
+        }, token);
     }
 
     private void InitializeTrayIcon()
@@ -112,7 +203,12 @@ public partial class App : Application
         _autoRefreshMenu = new Forms.ToolStripMenuItem("Auto-Refresh");
         foreach (var minutes in AppSettings.ValidPollIntervals)
         {
-            var label = minutes == 0 ? "Manual" : $"{minutes} min";
+            var label = minutes switch
+            {
+                AppSettings.SmartPollInterval => "Smart (Auto)",
+                0 => "Manual",
+                _ => $"{minutes} min"
+            };
             var item = new Forms.ToolStripMenuItem(label) { Tag = minutes };
             item.Click += (_, _) =>
             {
@@ -194,7 +290,9 @@ public partial class App : Application
         var newIcon = TrayIconRenderer.CreateQuotaIcon(
             _monitorService.CurrentSnapshot,
             _monitorService.IsRefreshing,
-            !string.IsNullOrWhiteSpace(_monitorService.LastError));
+            !string.IsNullOrWhiteSpace(_monitorService.LastError),
+            _monitorService.Settings.DisplayMode,
+            _monitorService.Settings.TrayStyle);
 
         var previousIcon = _activeTrayIcon;
         _activeTrayIcon = newIcon;
@@ -204,7 +302,8 @@ public partial class App : Application
         _notifyIcon.Text = QuotaFormatter.FormatTrayTooltip(
             _monitorService.CurrentSnapshot,
             _monitorService.LastError,
-            _monitorService.IsRefreshing);
+            _monitorService.IsRefreshing,
+            _monitorService.Settings.DisplayMode);
 
         if (_startupMenuItem is not null)
         {
@@ -272,8 +371,15 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+
+        _updateCheckCts?.Cancel();
+        _updateCheckCts?.Dispose();
+
         _ipcCts?.Cancel();
         _ipcCts?.Dispose();
+
+        _activityWatcher?.Dispose();
 
         if (_notifyIcon is not null)
         {

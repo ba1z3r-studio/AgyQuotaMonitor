@@ -12,7 +12,12 @@ internal static class TrayIconRenderer
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    public static Icon CreateQuotaIcon(QuotaSnapshot? snapshot, bool isLoading, bool hasError)
+    public static Icon CreateQuotaIcon(
+        QuotaSnapshot? snapshot,
+        bool isLoading,
+        bool hasError,
+        UsageDisplayMode displayMode = UsageDisplayMode.Remaining,
+        TrayIconStyle style = TrayIconStyle.Badge)
     {
         const int size = 32;
         using var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -25,6 +30,7 @@ internal static class TrayIconRenderer
         var lowestBucket = snapshot?.GetLowestFiveHourBucket();
         Color accentColor;
         string label;
+        double fillFraction = 0.0;
 
         if (lowestBucket is not null)
         {
@@ -34,7 +40,17 @@ internal static class TrayIconRenderer
                 QuotaHealthStatus.Low => Color.FromArgb(246, 173, 85),
                 _ => Color.FromArgb(79, 209, 197)
             };
-            label = lowestBucket.RemainingPercent.ToString();
+
+            if (displayMode == UsageDisplayMode.Used)
+            {
+                label = lowestBucket.UsedPercent.ToString();
+                fillFraction = lowestBucket.UsedFraction;
+            }
+            else
+            {
+                label = lowestBucket.RemainingPercent.ToString();
+                fillFraction = lowestBucket.RemainingFraction;
+            }
         }
         else if (hasError)
         {
@@ -48,24 +64,44 @@ internal static class TrayIconRenderer
         }
 
         using var bgBrush = new SolidBrush(Color.FromArgb(24, 27, 34));
-        using var borderPen = new Pen(accentColor, 2.5f);
         using var path = CreateRoundedRect(new RectangleF(1.5f, 1.5f, size - 3f, size - 3f), 6.5f);
-
         g.FillPath(bgBrush, path);
-        g.DrawPath(borderPen, path);
 
-        var fontSize = label.Length >= 3 ? 10.5f : 13.0f;
-        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var textBrush = new SolidBrush(Color.FromArgb(243, 244, 246));
-        using var format = new StringFormat
+        if (style == TrayIconStyle.Gauge)
         {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap
-        };
+            using var subtleBorder = new Pen(Color.FromArgb(50, 56, 70), 1.5f);
+            g.DrawPath(subtleBorder, path);
 
-        var textRect = new RectangleF(0, 1, size, size);
-        g.DrawString(label, font, textBrush, textRect, format);
+            var arcRect = new RectangleF(4.5f, 4.5f, size - 9f, size - 9f);
+            using var trackPen = new Pen(Color.FromArgb(44, 50, 62), 3.2f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            };
+            g.DrawArc(trackPen, arcRect, 150f, 240f);
+
+            var sweep = (float)(240.0 * Math.Clamp(fillFraction, 0.0, 1.0));
+            if (sweep > 1.5f)
+            {
+                using var fillPen = new Pen(accentColor, 3.2f)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round
+                };
+                g.DrawArc(fillPen, arcRect, 150f, sweep);
+            }
+
+            var gaugeFontSize = label.Length >= 3 ? 9.0f : 11.0f;
+            DrawCenteredLabel(g, label, gaugeFontSize, new RectangleF(0, 1.5f, size, size));
+        }
+        else
+        {
+            using var borderPen = new Pen(accentColor, 2.5f);
+            g.DrawPath(borderPen, path);
+
+            var badgeFontSize = label.Length >= 3 ? 10.5f : 13.0f;
+            DrawCenteredLabel(g, label, badgeFontSize, new RectangleF(0, 1, size, size));
+        }
 
         var hIcon = bitmap.GetHicon();
         try
@@ -77,6 +113,20 @@ internal static class TrayIconRenderer
         {
             _ = DestroyIcon(hIcon);
         }
+    }
+
+    private static void DrawCenteredLabel(Graphics g, string label, float fontSize, RectangleF rect)
+    {
+        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var textBrush = new SolidBrush(Color.FromArgb(243, 244, 246));
+        using var format = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        g.DrawString(label, font, textBrush, rect, format);
     }
 
     private static GraphicsPath CreateRoundedRect(RectangleF bounds, float radius)

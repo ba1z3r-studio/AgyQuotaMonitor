@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using AgyQuotaMonitor.App.Interop;
@@ -32,8 +33,9 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     private bool _isStale;
     private string _errorMessage = string.Empty;
     private string _updatedAgoText = "Checking...";
-    private string _autoRefreshStatusText = "Auto: 5m";
+    private string _autoRefreshStatusText = "Auto: Smart";
     private DateTimeOffset? _lastCapturedAtUtc;
+    private AppUpdateInfo? _availableUpdate;
 
     public FlyoutViewModel(
         QuotaMonitorService monitor,
@@ -50,6 +52,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
 
         PollIntervalOptions =
         [
+            new PollIntervalOption(AppSettings.SmartPollInterval, "Smart"),
             new PollIntervalOption(0, "Manual"),
             new PollIntervalOption(1, "1 min"),
             new PollIntervalOption(5, "5 min"),
@@ -70,6 +73,8 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         CloseCommand = new RelayCommand(_hideFlyout);
         CopyErrorCommand = new RelayCommand(CopyErrorToClipboard, () => HasError);
         QuitCommand = new RelayCommand(_exitApplication);
+        OpenUpdateUrlCommand = new RelayCommand(OpenUpdateUrl, () => HasAvailableUpdate);
+
         SetThemeCommand = new RelayCommand(param =>
         {
             if (param is string s && Enum.TryParse<ThemePreference>(s, out var pref))
@@ -91,6 +96,27 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
                 SelectedAlertThreshold = pct;
             }
         });
+        SetCriticalThresholdCommand = new RelayCommand(param =>
+        {
+            if (param is string s && int.TryParse(s, out var pct))
+            {
+                SelectedCriticalThreshold = pct;
+            }
+        });
+        SetDisplayModeCommand = new RelayCommand(param =>
+        {
+            if (param is string s && Enum.TryParse<UsageDisplayMode>(s, out var mode))
+            {
+                SelectedDisplayMode = mode;
+            }
+        });
+        SetTrayStyleCommand = new RelayCommand(param =>
+        {
+            if (param is string s && Enum.TryParse<TrayIconStyle>(s, out var style))
+            {
+                SelectedTrayStyle = style;
+            }
+        });
 
         SyncFromService();
     }
@@ -106,9 +132,13 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public RelayCommand CloseCommand { get; }
     public RelayCommand CopyErrorCommand { get; }
     public RelayCommand QuitCommand { get; }
+    public RelayCommand OpenUpdateUrlCommand { get; }
     public RelayCommand SetThemeCommand { get; }
     public RelayCommand SetPollIntervalCommand { get; }
     public RelayCommand SetAlertThresholdCommand { get; }
+    public RelayCommand SetCriticalThresholdCommand { get; }
+    public RelayCommand SetDisplayModeCommand { get; }
+    public RelayCommand SetTrayStyleCommand { get; }
 
     public string HeaderSubtitle => "Active agy account";
 
@@ -184,6 +214,9 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         set => SetField(ref _isSettingsOpen, value);
     }
 
+    public bool HasAvailableUpdate => _availableUpdate is not null;
+    public string UpdateButtonLabel => _availableUpdate is null ? string.Empty : $"Update v{_availableUpdate.LatestVersion}";
+
     public int SelectedPollInterval
     {
         get => _monitor.Settings.PollIntervalMinutes;
@@ -192,16 +225,12 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
             if (_monitor.Settings.PollIntervalMinutes != value)
             {
                 _monitor.UpdateSettings(_monitor.Settings with { PollIntervalMinutes = value });
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsPollManual));
-                OnPropertyChanged(nameof(IsPoll1));
-                OnPropertyChanged(nameof(IsPoll5));
-                OnPropertyChanged(nameof(IsPoll15));
-                OnPropertyChanged(nameof(IsPoll30));
+                NotifyPollIntervalChanged();
             }
         }
     }
 
+    public bool IsPollSmart => SelectedPollInterval == AppSettings.SmartPollInterval;
     public bool IsPollManual => SelectedPollInterval == 0;
     public bool IsPoll1 => SelectedPollInterval == 1;
     public bool IsPoll5 => SelectedPollInterval == 5;
@@ -227,6 +256,114 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public bool IsAlertOff => SelectedAlertThreshold == 0;
     public bool IsAlert20 => SelectedAlertThreshold == 20;
     public bool IsAlert10 => SelectedAlertThreshold == 10;
+
+    public int SelectedCriticalThreshold
+    {
+        get => _monitor.Settings.CriticalQuotaAlertPercent;
+        set
+        {
+            if (_monitor.Settings.CriticalQuotaAlertPercent != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { CriticalQuotaAlertPercent = value });
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCriticalOff));
+                OnPropertyChanged(nameof(IsCritical10));
+                OnPropertyChanged(nameof(IsCritical5));
+            }
+        }
+    }
+
+    public bool IsCriticalOff => SelectedCriticalThreshold == 0;
+    public bool IsCritical10 => SelectedCriticalThreshold == 10;
+    public bool IsCritical5 => SelectedCriticalThreshold == 5;
+
+    public bool NotifyOnQuotaReset
+    {
+        get => _monitor.Settings.NotifyOnQuotaReset;
+        set
+        {
+            if (_monitor.Settings.NotifyOnQuotaReset != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { NotifyOnQuotaReset = value });
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public UsageDisplayMode SelectedDisplayMode
+    {
+        get => _monitor.Settings.DisplayMode;
+        set
+        {
+            if (_monitor.Settings.DisplayMode != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { DisplayMode = value });
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsDisplayRemaining));
+                OnPropertyChanged(nameof(IsDisplayUsed));
+            }
+        }
+    }
+
+    public bool IsDisplayRemaining => SelectedDisplayMode == UsageDisplayMode.Remaining;
+    public bool IsDisplayUsed => SelectedDisplayMode == UsageDisplayMode.Used;
+
+    public TrayIconStyle SelectedTrayStyle
+    {
+        get => _monitor.Settings.TrayStyle;
+        set
+        {
+            if (_monitor.Settings.TrayStyle != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { TrayStyle = value });
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsTrayBadge));
+                OnPropertyChanged(nameof(IsTrayGauge));
+            }
+        }
+    }
+
+    public bool IsTrayBadge => SelectedTrayStyle == TrayIconStyle.Badge;
+    public bool IsTrayGauge => SelectedTrayStyle == TrayIconStyle.Gauge;
+
+    public bool WatchCliActivity
+    {
+        get => _monitor.Settings.WatchCliActivity;
+        set
+        {
+            if (_monitor.Settings.WatchCliActivity != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { WatchCliActivity = value });
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool ExportStatusJson
+    {
+        get => _monitor.Settings.ExportStatusJson;
+        set
+        {
+            if (_monitor.Settings.ExportStatusJson != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { ExportStatusJson = value });
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool CheckForUpdates
+    {
+        get => _monitor.Settings.CheckForUpdates;
+        set
+        {
+            if (_monitor.Settings.CheckForUpdates != value)
+            {
+                _monitor.UpdateSettings(_monitor.Settings with { CheckForUpdates = value });
+                OnPropertyChanged();
+            }
+        }
+    }
 
     public ThemePreference SelectedTheme
     {
@@ -264,6 +401,19 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         }
     }
 
+    public void SetAvailableUpdate(AppUpdateInfo? updateInfo)
+    {
+        _availableUpdate = updateInfo;
+        OnPropertyChanged(nameof(HasAvailableUpdate));
+        OnPropertyChanged(nameof(UpdateButtonLabel));
+        OpenUpdateUrlCommand.RaiseCanExecuteChanged();
+    }
+
+    public void OnFlyoutOpened()
+    {
+        _ = _monitor.RefreshIfStaleAsync(TimeSpan.FromSeconds(30));
+    }
+
     public void SyncFromService()
     {
         var now = DateTimeOffset.UtcNow;
@@ -280,7 +430,11 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
             Groups.Clear();
             foreach (var group in snapshot.Groups)
             {
-                Groups.Add(new QuotaGroupViewModel(group, now));
+                Groups.Add(new QuotaGroupViewModel(
+                    group,
+                    now,
+                    _monitor.Settings.DisplayMode,
+                    _monitor.HistoryStore.GetBucketHistory));
             }
 
             HasData = Groups.Count > 0;
@@ -302,20 +456,32 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
             UpdatedAgoText = IsRefreshing ? "Checking..." : "Not updated";
         }
 
-        AutoRefreshStatusText = _monitor.Settings.PollIntervalMinutes <= 0
-            ? "Auto: Off"
-            : $"Auto: {_monitor.Settings.PollIntervalMinutes}m";
+        AutoRefreshStatusText = _monitor.Settings.PollIntervalMinutes switch
+        {
+            AppSettings.SmartPollInterval => $"Auto: Smart ({Math.Max(1, (int)Math.Round((_monitor.ActivePollDelay ?? TimeSpan.FromMinutes(5)).TotalMinutes))}m)",
+            <= 0 => "Auto: Off",
+            var m => $"Auto: {m}m"
+        };
 
-        OnPropertyChanged(nameof(SelectedPollInterval));
-        OnPropertyChanged(nameof(IsPollManual));
-        OnPropertyChanged(nameof(IsPoll1));
-        OnPropertyChanged(nameof(IsPoll5));
-        OnPropertyChanged(nameof(IsPoll15));
-        OnPropertyChanged(nameof(IsPoll30));
+        NotifyPollIntervalChanged();
         OnPropertyChanged(nameof(SelectedAlertThreshold));
         OnPropertyChanged(nameof(IsAlertOff));
         OnPropertyChanged(nameof(IsAlert20));
         OnPropertyChanged(nameof(IsAlert10));
+        OnPropertyChanged(nameof(SelectedCriticalThreshold));
+        OnPropertyChanged(nameof(IsCriticalOff));
+        OnPropertyChanged(nameof(IsCritical10));
+        OnPropertyChanged(nameof(IsCritical5));
+        OnPropertyChanged(nameof(NotifyOnQuotaReset));
+        OnPropertyChanged(nameof(SelectedDisplayMode));
+        OnPropertyChanged(nameof(IsDisplayRemaining));
+        OnPropertyChanged(nameof(IsDisplayUsed));
+        OnPropertyChanged(nameof(SelectedTrayStyle));
+        OnPropertyChanged(nameof(IsTrayBadge));
+        OnPropertyChanged(nameof(IsTrayGauge));
+        OnPropertyChanged(nameof(WatchCliActivity));
+        OnPropertyChanged(nameof(ExportStatusJson));
+        OnPropertyChanged(nameof(CheckForUpdates));
         OnPropertyChanged(nameof(SelectedTheme));
         OnPropertyChanged(nameof(IsThemeSystem));
         OnPropertyChanged(nameof(IsThemeLight));
@@ -334,6 +500,34 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         foreach (var group in Groups)
         {
             group.RefreshCountdowns(now);
+        }
+    }
+
+    private void NotifyPollIntervalChanged()
+    {
+        OnPropertyChanged(nameof(SelectedPollInterval));
+        OnPropertyChanged(nameof(IsPollSmart));
+        OnPropertyChanged(nameof(IsPollManual));
+        OnPropertyChanged(nameof(IsPoll1));
+        OnPropertyChanged(nameof(IsPoll5));
+        OnPropertyChanged(nameof(IsPoll15));
+        OnPropertyChanged(nameof(IsPoll30));
+    }
+
+    private void OpenUpdateUrl()
+    {
+        if (_availableUpdate is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(_availableUpdate.ReleaseUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell launch errors
         }
     }
 

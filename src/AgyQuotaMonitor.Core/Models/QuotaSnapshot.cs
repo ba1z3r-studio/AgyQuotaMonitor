@@ -18,6 +18,10 @@ public sealed record QuotaBucket(
     public int RemainingPercent =>
         (int)Math.Clamp(Math.Round(RemainingFraction * 100.0, MidpointRounding.AwayFromZero), 0, 100);
 
+    public int UsedPercent => 100 - RemainingPercent;
+
+    public double UsedFraction => Math.Clamp(1.0 - RemainingFraction, 0.0, 1.0);
+
     public QuotaHealthStatus HealthStatus => RemainingPercent switch
     {
         < 20 => QuotaHealthStatus.Critical,

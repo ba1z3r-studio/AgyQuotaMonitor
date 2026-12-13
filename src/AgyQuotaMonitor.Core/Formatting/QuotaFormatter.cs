@@ -78,7 +78,32 @@ public static class QuotaFormatter
         _ => "Healthy"
     };
 
-    public static string FormatTrayTooltip(QuotaSnapshot? snapshot, string? errorMessage, bool isLoading)
+    public static string FormatRunwayDuration(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero)
+        {
+            return "<1m";
+        }
+
+        if (duration.TotalDays >= 1)
+        {
+            var days = (int)duration.TotalDays;
+            return $"~{days}d {duration.Hours}h";
+        }
+
+        if (duration.TotalHours >= 1)
+        {
+            return $"~{(int)duration.TotalHours}h {duration.Minutes}m";
+        }
+
+        return $"~{Math.Max(1, (int)Math.Ceiling(duration.TotalMinutes))}m";
+    }
+
+    public static string FormatTrayTooltip(
+        QuotaSnapshot? snapshot,
+        string? errorMessage,
+        bool isLoading,
+        UsageDisplayMode displayMode = UsageDisplayMode.Remaining)
     {
         if (snapshot is null)
         {
@@ -96,6 +121,7 @@ public static class QuotaFormatter
 
         var sb = new StringBuilder();
         sb.Append("Antigravity Quota");
+        var suffix = displayMode == UsageDisplayMode.Used ? " used" : string.Empty;
 
         foreach (var group in snapshot.Groups)
         {
@@ -106,18 +132,21 @@ public static class QuotaFormatter
             var parts = new List<string>();
             if (fiveHour is not null)
             {
-                parts.Add($"5h {fiveHour.RemainingPercent}%");
+                var pct = displayMode == UsageDisplayMode.Used ? fiveHour.UsedPercent : fiveHour.RemainingPercent;
+                parts.Add($"5h {pct}%{suffix}");
             }
             if (weekly is not null)
             {
-                parts.Add($"Wk {weekly.RemainingPercent}%");
+                var pct = displayMode == UsageDisplayMode.Used ? weekly.UsedPercent : weekly.RemainingPercent;
+                parts.Add($"Wk {pct}%{suffix}");
             }
 
             if (parts.Count == 0 && group.Buckets.Count > 0)
             {
                 foreach (var b in group.Buckets.Take(2))
                 {
-                    parts.Add($"{b.RemainingPercent}%");
+                    var pct = displayMode == UsageDisplayMode.Used ? b.UsedPercent : b.RemainingPercent;
+                    parts.Add($"{pct}%{suffix}");
                 }
             }
 

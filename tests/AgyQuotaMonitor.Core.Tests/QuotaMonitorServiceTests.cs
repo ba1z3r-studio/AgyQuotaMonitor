@@ -76,7 +76,7 @@ public sealed class QuotaMonitorServiceTests : IDisposable
         var settings = store.LoadSettings();
         var cache = store.LoadCachedSnapshot();
 
-        Assert.Equal(5, settings.PollIntervalMinutes);
+        Assert.Equal(AppSettings.SmartPollInterval, settings.PollIntervalMinutes);
         Assert.Equal(ThemePreference.System, settings.Theme);
         Assert.Null(cache);
 
@@ -84,6 +84,61 @@ public sealed class QuotaMonitorServiceTests : IDisposable
         var reloaded = store.LoadSettings();
         Assert.Equal(15, reloaded.PollIntervalMinutes);
         Assert.Equal(ThemePreference.Dark, reloaded.Theme);
+    }
+
+    [Fact]
+    public async Task RefreshNowAsync_FiresCriticalAndQuotaResetAlertsAppropriately()
+    {
+        var store = new SettingsStore(_tempDir);
+        var runner = new FakeCliRunner();
+        using var service = new QuotaMonitorService(
+            runner,
+            store,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir));
+
+        var criticalCount = 0;
+        var resetCount = 0;
+        service.CriticalQuotaAlertTriggered += (_, _) => criticalCount++;
+        service.QuotaResetAlertTriggered += (_, _) => resetCount++;
+
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.04, 0.90, "2026-12-13T08:00:00Z"), "");
+        await service.RefreshNowAsync();
+        await service.RefreshNowAsync();
+
+        Assert.Equal(1, criticalCount);
+        Assert.Equal(0, resetCount);
+
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(1.00, 0.90, "2026-12-13T13:00:00Z"), "");
+        await service.RefreshNowAsync();
+
+        Assert.Equal(1, resetCount);
+    }
+
+    [Fact]
+    public async Task RefreshIfStaleAsync_SkipsFreshSnapshotAndRefreshesWhenStale()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
+        var store = new SettingsStore(_tempDir);
+        var runner = new FakeCliRunner();
+        using var service = new QuotaMonitorService(
+            runner,
+            store,
+            clock: () => now,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir));
+
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.75, 0.90, "2026-12-13T15:00:00Z"), "");
+        await service.RefreshNowAsync();
+        Assert.Equal(1, runner.CallCount);
+
+        now = now.AddSeconds(10);
+        await service.RefreshIfStaleAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(1, runner.CallCount);
+
+        now = now.AddSeconds(31);
+        await service.RefreshIfStaleAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(2, runner.CallCount);
     }
 
     private static string BuildJson(double fiveHourFraction, double weeklyFraction, string resetTimeUtc) => $$"""
@@ -120,9 +175,13 @@ public sealed class QuotaMonitorServiceTests : IDisposable
 
     private sealed class FakeCliRunner : IAgyCliRunner
     {
+        public int CallCount { get; private set; }
         public AgyCliResult NextResult { get; set; } = AgyCliResult.Failure("Not configured");
 
-        public Task<AgyCliResult> FetchUsageJsonAsync(string? customExecutablePath, CancellationToken cancellationToken) =>
-            Task.FromResult(NextResult);
+        public Task<AgyCliResult> FetchUsageJsonAsync(string? customExecutablePath, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult(NextResult);
+        }
     }
 }

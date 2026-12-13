@@ -61,6 +61,7 @@ internal partial class QuotaFlyoutWindow : Window
     public void ShowFlyout()
     {
         _viewModel.TickCountdowns();
+        _viewModel.OnFlyoutOpened();
         if (!IsVisible)
         {
             Show();
