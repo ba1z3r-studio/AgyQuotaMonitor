@@ -34,7 +34,7 @@ public sealed class QuotaMonitorService : IDisposable
         QuotaHistoryStore? historyStore = null,
         StatusJsonExporter? statusExporter = null,
         Func<bool>? isOnBattery = null,
-        string appVersion = "1.1.0")
+        string appVersion = "1.2.0")
     {
         _cliRunner = cliRunner;
         _settingsStore = settingsStore;

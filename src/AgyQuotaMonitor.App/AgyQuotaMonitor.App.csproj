@@ -10,7 +10,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>AgyQuotaMonitor</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>Antigravity Quota Monitor</Product>
     <Company>ba1z3r-studio</Company>
     <FileDescription>Background Windows tray monitor for Antigravity account quota</FileDescription>
