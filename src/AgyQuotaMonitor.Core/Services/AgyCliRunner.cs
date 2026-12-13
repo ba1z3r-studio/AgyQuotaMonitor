@@ -55,10 +55,23 @@ public sealed class AgyCliRunner : IAgyCliRunner
             return AgyCliResult.Failure("agy.exe not found. Ensure Antigravity CLI is installed at %LOCALAPPDATA%\\agy\\bin\\agy.exe or on PATH.");
         }
 
+        var workingDirectory = Path.GetTempPath();
+        if (OperatingSystem.IsWindows())
+        {
+            var headlessResult = await WindowsHeadlessProcessRunner
+                .TryRunAsync(exePath, "usage --json", workingDirectory, DefaultTimeout, cancellationToken)
+                .ConfigureAwait(false);
+            if (headlessResult is not null)
+            {
+                return headlessResult;
+            }
+        }
+
         var startInfo = new ProcessStartInfo
         {
             FileName = exePath,
             Arguments = "usage --json",
+            WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
