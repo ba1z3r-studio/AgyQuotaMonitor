@@ -57,6 +57,12 @@ Prefer not to install anything? Download **`AgyQuotaMonitor-v1.2.0-win-x64.zip`*
   - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.2.0.exe`, `0/68` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/8b1bf93c0128e3ee7962ee15d0987bd403c595ae2416ead252b7ec1b0009389b)
     - SHA-256: `8B1BF93C0128E3EE7962EE15D0987BD403C595AE2416EAD252B7EC1B0009389B`
 
+## Architecture & Stack
+
+- **`src/AgyQuotaMonitor.Core` (`net10.0`):** Pure core library handling `agy usage --json` parsing, burn-rate analytics, formatting, taskbar layout geometry, and adaptive polling services — verified by `tests/AgyQuotaMonitor.Core.Tests`.
+- **`src/AgyQuotaMonitor.App` (`net10.0-windows`, WPF + WinForms tray interop):** Docked Windows 11 taskbar pill, Light/Dark flyout UI, 240° radial fuel gauge renderer, and headless ConPTY + Job Object runner (`Interop/`).
+- **`installer/AgyQuotaMonitor.iss` & `.github/workflows/ci-release.yml`:** Per-user Inno Setup installer and self-contained portable `win-x64` release pipeline.
+
 ## Build & Test From Source
 
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download):
