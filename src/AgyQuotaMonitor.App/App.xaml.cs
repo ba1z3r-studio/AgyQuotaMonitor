@@ -96,7 +96,7 @@ public partial class App : Application
             new AgyCliRunner(),
             settingsStore,
             isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
-            appVersion: "1.2.0");
+            appVersion: "1.3.0");
 
         if (!isIsolated)
         {
@@ -251,7 +251,7 @@ public partial class App : Application
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
                 var checker = new GitHubUpdateChecker();
-                var update = await checker.CheckForUpdateAsync(new Version(1, 2, 0), token).ConfigureAwait(false);
+                var update = await checker.CheckForUpdateAsync(new Version(1, 3, 0), token).ConfigureAwait(false);
                 if (update is not null && !token.IsCancellationRequested)
                 {
                     _ = Dispatcher.BeginInvoke(() => _flyoutViewModel?.SetAvailableUpdate(update));
