@@ -19,4 +19,14 @@
     <SolidColorBrush x:Key="TaskbarPillBgBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="TaskbarPillHoverBrush" Color="#ECEFF4" />
     <SolidColorBrush x:Key="TaskbarPillBorderBrush" Color="#CBD5E1" />
+    <SolidColorBrush x:Key="PrimaryBtnHoverBrush" Color="#0D5E58" />
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#78869B" />
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#64748B" />
+    <SolidColorBrush x:Key="ScrollThumbDragBrush" Color="#475569" />
+    <SolidColorBrush x:Key="ToggleTrackOffBrush" Color="#E5E7EB" />
+    <SolidColorBrush x:Key="ToggleTrackOffHoverBrush" Color="#D1D5DB" />
+    <SolidColorBrush x:Key="ToggleTrackBorderBrush" Color="#6B7280" />
+    <SolidColorBrush x:Key="ToggleKnobOffBrush" Color="#4B5563" />
+    <SolidColorBrush x:Key="PopupSurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="PopupBorderBrush" Color="#CBD5E1" />
 </ResourceDictionary>

@@ -41,10 +41,38 @@ internal sealed class ThemeManager : IDisposable
 
         if (_activeThemeDict is not null)
         {
-            merged.Remove(_activeThemeDict);
+            var idx = merged.IndexOf(_activeThemeDict);
+            if (idx >= 0)
+            {
+                merged[idx] = newDict;
+            }
+            else
+            {
+                merged.Insert(0, newDict);
+            }
+        }
+        else
+        {
+            var replaced = false;
+            for (var i = 0; i < merged.Count; i++)
+            {
+                var src = merged[i].Source?.OriginalString;
+                if (src is not null &&
+                    (src.EndsWith("Theme/DarkTheme.xaml", StringComparison.OrdinalIgnoreCase) ||
+                     src.EndsWith("Theme/LightTheme.xaml", StringComparison.OrdinalIgnoreCase)))
+                {
+                    merged[i] = newDict;
+                    replaced = true;
+                    break;
+                }
+            }
+
+            if (!replaced)
+            {
+                merged.Insert(0, newDict);
+            }
         }
 
-        merged.Add(newDict);
         _activeThemeDict = newDict;
         IsDarkActive = useDark;
         ThemeApplied?.Invoke(this, useDark);

@@ -4,9 +4,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:coreModels="clr-namespace:AgyQuotaMonitor.Core.Models;assembly=AgyQuotaMonitor.Core"
         xmlns:analytics="clr-namespace:AgyQuotaMonitor.Core.Analytics;assembly=AgyQuotaMonitor.Core"
+        xmlns:controls="clr-namespace:AgyQuotaMonitor.App.Controls"
         xmlns:vm="clr-namespace:AgyQuotaMonitor.App.ViewModels"
         Title="Antigravity Quota"
-        Width="380"
+        Width="404"
         MaxHeight="580"
         SizeToContent="Height"
         WindowStyle="None"
@@ -21,19 +22,6 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
-
-        <Style x:Key="AccessibleFocusStyle" TargetType="Control">
-            <Setter Property="Control.Template">
-                <Setter.Value>
-                    <ControlTemplate>
-                        <Border BorderBrush="{DynamicResource FocusRingBrush}"
-                                BorderThickness="2"
-                                CornerRadius="6"
-                                Margin="-2" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
 
         <Style x:Key="IconButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="32" />
@@ -94,6 +82,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource TextSecondaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
@@ -133,10 +122,19 @@
                             </Trigger>
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PrimaryBtnHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PrimaryBtnHoverBrush}" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
                                     <Condition Property="IsChecked" Value="False" />
                                     <Condition Property="IsMouseOver" Value="True" />
                                 </MultiTrigger.Conditions>
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource TextSecondaryBrush}" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -279,6 +277,7 @@
                         <TextBlock Grid.Column="0"
                                    Text="{Binding ResetCountdownText}"
                                    FontSize="11.5"
+                                   TextTrimming="CharacterEllipsis"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                         <TextBlock Grid.Column="1"
@@ -352,11 +351,20 @@
                               Width="15" Height="15" Stretch="Uniform" />
                     </Button>
 
-                    <Button Style="{StaticResource IconButtonStyle}"
-                            Command="{Binding ToggleSettingsCommand}"
+                    <Button Command="{Binding ToggleSettingsCommand}"
                             ToolTip="Settings"
                             AutomationProperties.Name="Toggle settings"
                             Margin="0,0,2,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSettingsOpen}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
                         <Path Data="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"
                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               Width="15" Height="15" Stretch="Uniform" />
@@ -461,8 +469,9 @@
 
                 <!-- Ready Quota Groups -->
                 <ScrollViewer Visibility="{Binding HasData, Converter={StaticResource BoolToVis}}"
-                              VerticalScrollBarVisibility="Hidden"
-                              HorizontalScrollBarVisibility="Disabled">
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,2,0">
                     <ItemsControl ItemsSource="{Binding Groups}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:QuotaGroupViewModel}">
@@ -505,7 +514,8 @@
                     Margin="0,4,0,8">
                 <ScrollViewer MaxHeight="260"
                               VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,8,0">
                     <StackPanel>
                         <TextBlock Text="Monitor Settings"
                                    FontSize="12.5"
@@ -755,48 +765,116 @@
                             </StackPanel>
                         </Grid>
 
-                        <CheckBox Content="Show taskbar pill (5h &amp; Weekly)"
-                                  IsChecked="{Binding ShowTaskbarWidget}"
-                                  Foreground="{DynamicResource TextPrimaryBrush}"
-                                  FontSize="12"
-                                  Cursor="Hand"
-                                  Margin="0,2,0,6" />
+                        <Border Height="1"
+                                Background="{DynamicResource BorderSubtleBrush}"
+                                Margin="0,4,0,10" />
 
-                        <CheckBox Content="Notify when quota resets"
-                                  IsChecked="{Binding NotifyOnQuotaReset}"
-                                  Foreground="{DynamicResource TextPrimaryBrush}"
-                                  FontSize="12"
-                                  Cursor="Hand"
-                                  Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Show taskbar pill (5h &amp; Weekly)"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:ModernToggleSwitch Grid.Column="1"
+                                                         ShowStateLabel="False"
+                                                         IsChecked="{Binding ShowTaskbarWidget}"
+                                                         AutomationProperties.Name="Show taskbar pill (5h and Weekly)"
+                                                         HorizontalAlignment="Right" />
+                        </Grid>
 
-                        <CheckBox Content="Watch agy activity (real-time)"
-                                  IsChecked="{Binding WatchCliActivity}"
-                                  Foreground="{DynamicResource TextPrimaryBrush}"
-                                  FontSize="12"
-                                  Cursor="Hand"
-                                  Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Notify when quota resets"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:ModernToggleSwitch Grid.Column="1"
+                                                         ShowStateLabel="False"
+                                                         IsChecked="{Binding NotifyOnQuotaReset}"
+                                                         AutomationProperties.Name="Notify when quota resets"
+                                                         HorizontalAlignment="Right" />
+                        </Grid>
 
-                        <CheckBox Content="Export status.json"
-                                  IsChecked="{Binding ExportStatusJson}"
-                                  Foreground="{DynamicResource TextPrimaryBrush}"
-                                  FontSize="12"
-                                  Cursor="Hand"
-                                  Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Watch agy activity (real-time)"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:ModernToggleSwitch Grid.Column="1"
+                                                         ShowStateLabel="False"
+                                                         IsChecked="{Binding WatchCliActivity}"
+                                                         AutomationProperties.Name="Watch agy activity (real-time)"
+                                                         HorizontalAlignment="Right" />
+                        </Grid>
 
-                        <CheckBox Content="Check for updates"
-                                  IsChecked="{Binding CheckForUpdates}"
-                                  Foreground="{DynamicResource TextPrimaryBrush}"
-                                  FontSize="12"
-                                  Cursor="Hand"
-                                  Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Export status.json"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:ModernToggleSwitch Grid.Column="1"
+                                                         ShowStateLabel="False"
+                                                         IsChecked="{Binding ExportStatusJson}"
+                                                         AutomationProperties.Name="Export status.json"
+                                                         HorizontalAlignment="Right" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Check for updates"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:ModernToggleSwitch Grid.Column="1"
+                                                         ShowStateLabel="False"
+                                                         IsChecked="{Binding CheckForUpdates}"
+                                                         AutomationProperties.Name="Check for updates"
+                                                         HorizontalAlignment="Right" />
+                        </Grid>
 
                         <!-- Start with Windows -->
-                        <CheckBox Content="Start with Windows"
-                                  IsChecked="{Binding LaunchAtStartup}"
-                                  Foreground="{DynamicResource TextPrimaryBrush}"
-                                  FontSize="12"
-                                  Cursor="Hand"
-                                  Margin="0,0,0,8" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Start with Windows"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <controls:ModernToggleSwitch Grid.Column="1"
+                                                         ShowStateLabel="False"
+                                                         IsChecked="{Binding LaunchAtStartup}"
+                                                         AutomationProperties.Name="Start with Windows"
+                                                         HorizontalAlignment="Right" />
+                        </Grid>
+
+                        <Border Height="1"
+                                Background="{DynamicResource BorderSubtleBrush}"
+                                Margin="0,2,0,10" />
 
                         <Button Content="Quit Monitor"
                                 Style="{StaticResource SecondaryButtonStyle}"

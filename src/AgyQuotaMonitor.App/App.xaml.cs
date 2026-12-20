@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,32 +49,62 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) => { args.Handled = true; };
         TaskScheduler.UnobservedTaskException += (_, args) => args.SetObserved();
 
-        _singleInstanceMutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
-        if (!createdNew)
-        {
-            TrySignalExistingInstance();
-            Shutdown(0);
-            return;
-        }
-
-        _showFlyoutEvent = new EventWaitHandle(initialState: false, EventResetMode.AutoReset, ShowEventName);
-        StartShowEventListener();
-
+        var isIsolated = e.Args.Any(a => string.Equals(a, "--isolated", StringComparison.OrdinalIgnoreCase));
         var showOnLaunch = e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase));
         var isPinned = e.Args.Any(a => string.Equals(a, "--pinned", StringComparison.OrdinalIgnoreCase));
         var sessionTheme = ParseThemeArg(e.Args);
 
-        var settingsStore = new SettingsStore();
+        if (!isIsolated)
+        {
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
+            if (!createdNew)
+            {
+                TrySignalExistingInstance();
+                Shutdown(0);
+                return;
+            }
+
+            _showFlyoutEvent = new EventWaitHandle(initialState: false, EventResetMode.AutoReset, ShowEventName);
+            StartShowEventListener();
+        }
+
+        string? settingsDir = null;
+        if (isIsolated)
+        {
+            settingsDir = Path.Combine(Path.GetTempPath(), "AgyQuotaMonitor-Preview");
+            Directory.CreateDirectory(settingsDir);
+            var realCache = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "AgyQuotaMonitor",
+                "cache.json");
+            var previewCache = Path.Combine(settingsDir, "cache.json");
+            if (File.Exists(realCache))
+            {
+                try
+                {
+                    File.Copy(realCache, previewCache, overwrite: true);
+                }
+                catch
+                {
+                    // Preview can proceed without cached snapshot
+                }
+            }
+        }
+
+        var settingsStore = new SettingsStore(settingsDir);
         _monitorService = new QuotaMonitorService(
             new AgyCliRunner(),
             settingsStore,
             isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
             appVersion: "1.2.0");
 
-        var registryStartupEnabled = StartupManager.IsEnabled();
-        if (_monitorService.Settings.LaunchAtStartup != registryStartupEnabled)
+        if (!isIsolated)
         {
-            _monitorService.UpdateSettings(_monitorService.Settings with { LaunchAtStartup = registryStartupEnabled });
+            var registryStartupEnabled = StartupManager.IsEnabled();
+            if (_monitorService.Settings.LaunchAtStartup != registryStartupEnabled)
+            {
+                _monitorService.UpdateSettings(_monitorService.Settings with { LaunchAtStartup = registryStartupEnabled });
+            }
         }
 
         _themeManager = new ThemeManager();
@@ -82,47 +113,63 @@ public partial class App : Application
         _flyoutViewModel = new FlyoutViewModel(
             _monitorService,
             _themeManager,
-            () => _flyoutWindow?.HideFlyout(),
+            () =>
+            {
+                if (isIsolated)
+                {
+                    Shutdown(0);
+                }
+                else
+                {
+                    _flyoutWindow?.HideFlyout();
+                }
+            },
             () => Shutdown(0),
             hasSessionThemeOverride: sessionTheme.HasValue);
 
         _flyoutWindow = new QuotaFlyoutWindow(_flyoutViewModel, _themeManager, autoHideOnDeactivate: !isPinned);
 
-        _taskbarWidgetViewModel = new TaskbarWidgetViewModel();
-        _taskbarWidgetWindow = new TaskbarWidgetWindow(
-            _taskbarWidgetViewModel,
-            anchorRect => ToggleFlyout(anchorRect),
-            () => _ = _monitorService?.RefreshNowAsync(),
-            pos =>
-            {
-                if (_monitorService is not null)
+        if (!isIsolated)
+        {
+            _taskbarWidgetViewModel = new TaskbarWidgetViewModel();
+            _taskbarWidgetWindow = new TaskbarWidgetWindow(
+                _taskbarWidgetViewModel,
+                anchorRect => ToggleFlyout(anchorRect),
+                () => _ = _monitorService?.RefreshNowAsync(),
+                pos =>
                 {
-                    _monitorService.UpdateSettings(_monitorService.Settings with { TaskbarWidgetPosition = pos });
-                }
-            },
-            () =>
-            {
-                if (_monitorService is not null)
+                    if (_monitorService is not null)
+                    {
+                        _monitorService.UpdateSettings(_monitorService.Settings with { TaskbarWidgetPosition = pos });
+                    }
+                },
+                () =>
                 {
-                    _monitorService.UpdateSettings(_monitorService.Settings with { ShowTaskbarWidget = false });
-                }
-            },
-            () => Shutdown(0));
+                    if (_monitorService is not null)
+                    {
+                        _monitorService.UpdateSettings(_monitorService.Settings with { ShowTaskbarWidget = false });
+                    }
+                },
+                () => Shutdown(0));
 
-        InitializeTrayIcon();
-        SyncTrayState();
+            InitializeTrayIcon();
+            SyncTrayState();
 
-        _activityWatcher = new AgyActivityWatcher();
-        _activityWatcher.ActivityDetected += (_, _) => _ = _monitorService?.RefreshNowAsync();
-        SyncActivityWatcher();
+            _activityWatcher = new AgyActivityWatcher();
+            _activityWatcher.ActivityDetected += (_, _) => _ = _monitorService?.RefreshNowAsync();
+            SyncActivityWatcher();
 
-        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
 
         _monitorService.StateChanged += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             _flyoutViewModel?.SyncFromService();
-            SyncTrayState();
-            SyncActivityWatcher();
+            if (!isIsolated)
+            {
+                SyncTrayState();
+                SyncActivityWatcher();
+            }
         });
 
         _monitorService.LowQuotaAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
@@ -153,7 +200,10 @@ public partial class App : Application
         });
 
         _monitorService.Start();
-        StartPassiveUpdateCheck();
+        if (!isIsolated)
+        {
+            StartPassiveUpdateCheck();
+        }
 
         if (showOnLaunch)
         {
