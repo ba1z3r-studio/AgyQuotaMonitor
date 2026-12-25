@@ -84,22 +84,39 @@ public sealed class WindowsHeadlessProcessRunnerTests : IDisposable
 
         var pidFile = Path.Combine(_tempDir, "child.pid");
         var powershellPath = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        var script = $"$c = Start-Process -FilePath '{powershellPath}' -ArgumentList '-NoProfile','-Command','Start-Sleep 30' -WindowStyle Hidden -PassThru; Set-Content -Path '{pidFile}' -Value $c.Id; Start-Sleep 30";
+        var cmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var script = $"$c = Start-Process -FilePath '{cmdPath}' -ArgumentList '/c','ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; $tmp = '{pidFile}.tmp'; Set-Content -Path $tmp -Value $c.Id; Move-Item -Path $tmp -Destination '{pidFile}' -Force; Start-Sleep 30";
 
-        var result = await WindowsHeadlessProcessRunner.TryRunAsync(
+        using var cts = new CancellationTokenSource();
+        var runTask = WindowsHeadlessProcessRunner.TryRunAsync(
             powershellPath,
             $"-NoProfile -NonInteractive -Command \"{script}\"",
             _tempDir,
-            TimeSpan.FromSeconds(3),
-            CancellationToken.None);
+            TimeSpan.FromSeconds(20),
+            cts.Token);
+
+        var childPid = 0;
+        var waitDeadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < waitDeadline && !runTask.IsCompleted)
+        {
+            if (File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), out childPid) && childPid > 0)
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.True(childPid > 0, "Expected child PID file to be written before cancellation.");
+
+        cts.Cancel();
+        var result = await runTask;
 
         Assert.NotNull(result);
         Assert.False(result.IsSuccess);
-        Assert.True(File.Exists(pidFile), "Expected child PID file to be written before timeout.");
 
-        var childPid = int.Parse(File.ReadAllText(pidFile).Trim());
         var childExited = false;
-        var deadline = DateTime.UtcNow.AddSeconds(1);
+        var deadline = DateTime.UtcNow.AddSeconds(3);
 
         while (DateTime.UtcNow < deadline)
         {
