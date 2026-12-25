@@ -13,6 +13,9 @@ TestResults/
 # Local release staging & output
 release/
 
+# Local agent instructions
+AGENTS.md
+
 # OS files
 Thumbs.db
 .DS_Store

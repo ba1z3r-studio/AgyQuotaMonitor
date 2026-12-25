@@ -22,18 +22,17 @@ public static class AgyUsageParser
             return QuotaParseResult.Failure("agy usage returned empty output.");
         }
 
-        if (ContainsAuthFailure(rawOutput))
-        {
-            return QuotaParseResult.Failure("Not signed in to Antigravity. Run 'agy login' in a terminal, then click Retry.");
-        }
-
-        var jsonSlice = ExtractJsonObject(rawOutput);
-        if (jsonSlice is not null)
+        JsonException? lastJsonError = null;
+        foreach (var jsonSlice in ExtractJsonCandidates(rawOutput))
         {
             try
             {
                 using var doc = JsonDocument.Parse(jsonSlice);
                 var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
 
                 if (root.TryGetProperty("status", out var statusProp))
                 {
@@ -65,7 +64,12 @@ public static class AgyUsageParser
                         ? descProp.GetString()
                         : null;
 
-                    var groups = ParseGroupsFromJson(groupsProp);
+                    var groups = ParseGroupsFromJson(groupsProp, out var bucketError);
+                    if (bucketError is not null)
+                    {
+                        return QuotaParseResult.Failure(bucketError);
+                    }
+
                     return QuotaParseResult.Success(new QuotaSnapshot(capturedAtUtc, summaryDescription, groups));
                 }
 
@@ -85,8 +89,13 @@ public static class AgyUsageParser
             }
             catch (JsonException ex)
             {
-                return QuotaParseResult.Failure($"Failed to parse agy usage JSON: {ex.Message}");
+                lastJsonError = ex;
             }
+        }
+
+        if (ContainsAuthFailure(rawOutput))
+        {
+            return QuotaParseResult.Failure("Not signed in to Antigravity. Run 'agy login' in a terminal, then click Retry.");
         }
 
         var fallbackGroups = ParseGroupsFromTsv(rawOutput);
@@ -95,11 +104,17 @@ public static class AgyUsageParser
             return QuotaParseResult.Success(new QuotaSnapshot(capturedAtUtc, null, fallbackGroups));
         }
 
+        if (lastJsonError is not null)
+        {
+            return QuotaParseResult.Failure($"Failed to parse agy usage JSON: {lastJsonError.Message}");
+        }
+
         return QuotaParseResult.Failure("Unexpected output format from agy usage.");
     }
 
-    private static List<QuotaGroup> ParseGroupsFromJson(JsonElement groupsProp)
+    private static List<QuotaGroup> ParseGroupsFromJson(JsonElement groupsProp, out string? error)
     {
+        error = null;
         var groups = new List<QuotaGroup>();
 
         foreach (var groupEl in groupsProp.EnumerateArray())
@@ -117,11 +132,16 @@ public static class AgyUsageParser
                     var window = bucketEl.TryGetProperty("window", out var bWin) ? bWin.GetString() ?? string.Empty : string.Empty;
                     var desc = bucketEl.TryGetProperty("description", out var bDesc) ? bDesc.GetString() : null;
 
-                    double fraction = 0;
-                    if (bucketEl.TryGetProperty("remaining_fraction", out var fracProp) && fracProp.TryGetDouble(out var parsedFrac))
+                    if (!bucketEl.TryGetProperty("remaining_fraction", out var fracProp) ||
+                        fracProp.ValueKind != JsonValueKind.Number ||
+                        !fracProp.TryGetDouble(out var parsedFrac) ||
+                        !double.IsFinite(parsedFrac))
                     {
-                        fraction = Math.Clamp(parsedFrac, 0.0, 1.0);
+                        error = $"Bucket '{name}' is missing a valid remaining_fraction.";
+                        return [];
                     }
+
+                    var fraction = Math.Clamp(parsedFrac, 0.0, 1.0);
 
                     DateTimeOffset? resetUtc = null;
                     if (bucketEl.TryGetProperty("reset_time", out var resetProp) && resetProp.ValueKind == JsonValueKind.String)
@@ -222,16 +242,113 @@ public static class AgyUsageParser
         return name.ToLowerInvariant();
     }
 
-    private static string? ExtractJsonObject(string raw)
+    private static List<string> ExtractJsonCandidates(string raw)
     {
-        var start = raw.IndexOf('{');
-        var end = raw.LastIndexOf('}');
-        if (start < 0 || end <= start)
+        var candidates = new List<string>();
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
         {
-            return null;
+            candidates.Add(trimmed);
         }
 
-        return raw.Substring(start, end - start + 1);
+        var lines = raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var line in lines)
+        {
+            var lineTrimmed = line.Trim();
+            if (lineTrimmed.StartsWith('{') && lineTrimmed.EndsWith('}') &&
+                (lineTrimmed.Contains("\"status\"", StringComparison.Ordinal) ||
+                 lineTrimmed.Contains("\"command\"", StringComparison.Ordinal)))
+            {
+                if (!candidates.Contains(lineTrimmed, StringComparer.Ordinal))
+                {
+                    candidates.Add(lineTrimmed);
+                }
+            }
+        }
+
+        foreach (var obj in ScanBalancedJsonObjects(raw))
+        {
+            if ((obj.Contains("\"status\"", StringComparison.Ordinal) ||
+                 obj.Contains("\"command\"", StringComparison.Ordinal)) &&
+                !candidates.Contains(obj, StringComparer.Ordinal))
+            {
+                candidates.Add(obj);
+            }
+        }
+
+        // Fallback if text had braces without expected keys so invalid JSON error is surfaced cleanly.
+        if (candidates.Count == 0)
+        {
+            foreach (var obj in ScanBalancedJsonObjects(raw))
+            {
+                candidates.Add(obj);
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            var start = raw.IndexOf('{');
+            if (start >= 0)
+            {
+                candidates.Add(raw[start..].Trim());
+            }
+        }
+
+        return candidates;
+    }
+
+    private static IEnumerable<string> ScanBalancedJsonObjects(string raw)
+    {
+        var depth = 0;
+        var start = -1;
+        var inString = false;
+        var escaped = false;
+
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (inString)
+            {
+                if (escaped)
+                {
+                    escaped = false;
+                }
+                else if (ch == '\\')
+                {
+                    escaped = true;
+                }
+                else if (ch == '"')
+                {
+                    inString = false;
+                }
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                if (depth > 0)
+                {
+                    inString = true;
+                }
+            }
+            else if (ch == '{')
+            {
+                if (depth == 0)
+                {
+                    start = i;
+                }
+                depth++;
+            }
+            else if (ch == '}' && depth > 0)
+            {
+                depth--;
+                if (depth == 0 && start >= 0)
+                {
+                    yield return raw.Substring(start, i - start + 1);
+                    start = -1;
+                }
+            }
+        }
     }
 
     private static bool ContainsAuthFailure(string text)

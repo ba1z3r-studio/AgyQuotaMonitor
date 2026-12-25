@@ -40,8 +40,20 @@ public static class QuotaAnalytics
 
         if (windowPoints.Count >= 2)
         {
-            var first = windowPoints[0];
-            var last = windowPoints[^1];
+            var lookback = GetBurnLookbackDuration(bucket.Window);
+            List<QuotaHistoryPoint> burnPoints = windowPoints;
+            if (lookback.HasValue)
+            {
+                var cutoff = nowUtc - lookback.Value;
+                var recentPoints = windowPoints.Where(p => p.CapturedAtUtc >= cutoff).ToList();
+                if (recentPoints.Count >= 2 && (recentPoints[^1].CapturedAtUtc - recentPoints[0].CapturedAtUtc) >= MinBurnSpan)
+                {
+                    burnPoints = recentPoints;
+                }
+            }
+
+            var first = burnPoints[0];
+            var last = burnPoints[^1];
             var span = last.CapturedAtUtc - first.CapturedAtUtc;
             var drop = first.RemainingPercent - last.RemainingPercent;
 
@@ -135,16 +147,17 @@ public static class QuotaAnalytics
             }
         }
 
+        points.Sort((a, b) => a.CapturedAtUtc.CompareTo(b.CapturedAtUtc));
+
         if (points.Count == 0 || points[^1].CapturedAtUtc < nowUtc - TimeSpan.FromSeconds(5))
         {
             points.Add(new QuotaHistoryPoint(nowUtc, bucket.RemainingPercent, bucket.ResetTimeUtc));
         }
 
-        points.Sort((a, b) => a.CapturedAtUtc.CompareTo(b.CapturedAtUtc));
         return points;
     }
 
-    private static IReadOnlyList<double> BuildSparkline(IReadOnlyList<QuotaHistoryPoint> points)
+    private static List<double> BuildSparkline(List<QuotaHistoryPoint> points)
     {
         if (points.Count < 2)
         {
@@ -170,6 +183,13 @@ public static class QuotaAnalytics
     {
         "5h" => TimeSpan.FromHours(5),
         "weekly" => TimeSpan.FromDays(7),
+        _ => null
+    };
+
+    private static TimeSpan? GetBurnLookbackDuration(string window) => window.ToLowerInvariant() switch
+    {
+        "5h" => TimeSpan.FromMinutes(60),
+        "weekly" => TimeSpan.FromHours(24),
         _ => null
     };
 }

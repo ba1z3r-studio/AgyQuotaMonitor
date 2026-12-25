@@ -33,14 +33,14 @@ Stop opening a terminal just to check how much Antigravity quota you have left. 
 
 ## Quick Install (Windows 10 / 11)
 
-1. Download **`AgyQuotaMonitor-Setup-v1.3.0.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
+1. Download **`AgyQuotaMonitor-Setup-v1.3.1.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
 2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\AgyQuotaMonitor\` (no admin prompt required).
 3. Leave **"Start Antigravity Quota Monitor automatically when Windows starts"** checked so it runs in the background after restarts.
 4. Need to remove it later? Uninstall **Antigravity Quota Monitor** anytime from **Windows Settings > Apps > Installed apps**.
 
 ### Portable Option (No Installer)
 
-Prefer not to install anything? Download **`AgyQuotaMonitor-v1.3.0-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
+Prefer not to install anything? Download **`AgyQuotaMonitor-v1.3.1-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
 
 ### Requirements
 
@@ -52,16 +52,16 @@ Prefer not to install anything? Download **`AgyQuotaMonitor-v1.3.0-win-x64.zip`*
 - **No password or token access:** The app never reads Antigravity credential, cookie, or session files. It runs your own local `agy.exe usage --json` silently inside a headless Windows Pseudo Console (`ConPTY`) with Job Object child cleanup — zero flashing terminal windows, zero Admin/UAC prompts, and zero lingering background processes.
 - **Local storage only:** Your preferences (`settings.json`), last quota snapshot (`cache.json`), 7-day rolling history (`history.json`), and optional status export (`status.json`) stay on your PC under `%LOCALAPPDATA%\AgyQuotaMonitor\`.
 - **Open source & scanned:** Every release is built from this public source code and scanned on VirusTotal:
-  - **Portable ZIP** (`AgyQuotaMonitor-v1.3.0-win-x64.zip`, `0/65` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/d0c1a48fbfbffffccc4deac2e8a36bd6ef194217adffda070df06058884de60e)
-    - SHA-256: `D0C1A48FBFBFFFFCCC4DEAC2E8A36BD6EF194217ADFFDA070DF06058884DE60E`
-  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.3.0.exe`, `1/68` — single-engine `DeepInstinct` ML false positive on unsigned Inno Setup installer; `67/68` clean): [View VirusTotal Report](https://www.virustotal.com/gui/file/1d89fc33284e754020bf1aa0e7dc965f27b831c2040d3b26886b7a67f5a255d8)
-    - SHA-256: `1D89FC33284E754020BF1AA0E7DC965F27B831C2040D3B26886B7A67F5A255D8`
+  - **Portable ZIP** (`AgyQuotaMonitor-v1.3.1-win-x64.zip`, `0/66` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/3044dcb4e8ad383df6c77ec2f2f51de8ab73d8de94ec5088b152a2a82e351d94)
+    - SHA-256: `3044DCB4E8AD383DF6C77EC2F2F51DE8AB73D8DE94EC5088B152A2A82E351D94`
+  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.3.1.exe`, `2/69` — ML heuristic false positives on unsigned Inno Setup installer: `DeepInstinct: MALICIOUS`, `Microsoft: Trojan:Win32/Wacatac.B!ml`; `66/69` clean, `1` timeout): [View VirusTotal Report](https://www.virustotal.com/gui/file/a58e87698dff1b29059b8e1754b6d5d3096f195d7f3c9d024a64a1f74131d432)
+    - SHA-256: `A58E87698DFF1B29059B8E1754B6D5D3096F195D7F3C9D024A64A1F74131D432`
 
 ## Architecture & Stack
 
-- **`src/AgyQuotaMonitor.Core` (`net10.0`):** Pure core library handling `agy usage --json` parsing, burn-rate analytics, formatting, taskbar layout geometry, and adaptive polling services — verified by `tests/AgyQuotaMonitor.Core.Tests`.
-- **`src/AgyQuotaMonitor.App` (`net10.0-windows`, WPF + WinForms tray interop):** Docked Windows 11 taskbar pill, Light/Dark flyout UI, 240° radial fuel gauge renderer, and headless ConPTY + Job Object runner (`Interop/`).
-- **`installer/AgyQuotaMonitor.iss` & `.github/workflows/ci-release.yml`:** Per-user Inno Setup installer and self-contained portable `win-x64` release pipeline.
+- **`src/AgyQuotaMonitor.Core` (`net10.0`):** Pure core library handling `agy usage --json` parsing, burn-rate analytics, formatting, taskbar layout geometry, adaptive polling services, and the headless ConPTY + Job Object process runner (`Services/WindowsHeadlessProcessRunner.cs`) — verified by `tests/AgyQuotaMonitor.Core.Tests`.
+- **`src/AgyQuotaMonitor.App` (`net10.0-windows`, WPF + WinForms tray interop):** Docked Windows 11 taskbar pill, Light/Dark flyout UI, theme-aware tray context menu, 240° radial fuel gauge renderer, and DWM/taskbar interop (`Interop/`) — verified by `tests/AgyQuotaMonitor.App.Tests`.
+- **`installer/AgyQuotaMonitor.iss` & `.github/workflows/ci-release.yml`:** Per-user Inno Setup installer and SHA-pinned, least-privilege self-contained portable `win-x64` release pipeline.
 
 ## Build & Test From Source
 

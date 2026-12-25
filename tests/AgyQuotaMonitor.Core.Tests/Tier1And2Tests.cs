@@ -182,6 +182,28 @@ public sealed class Tier1And2Tests : IDisposable
         Assert.True(tooltip.Length <= QuotaFormatter.MaxTrayTooltipLength);
     }
 
+    [Fact]
+    public void QuotaAnalytics_HandlesUnsortedHistoryAndReflectsRecentBurst()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+        var reset = now.AddHours(2);
+        var bucket = new QuotaBucket("gemini-5h", "Five Hour Limit", "5h", 0.50, reset, null);
+
+        // Idle for 2 hours at 100%, then rapid 50% drop in last 30 minutes (100%/hr burn rate)
+        var unsortedHistory = new List<QuotaHistoryPoint>
+        {
+            new(now, 50, reset),
+            new(now.AddHours(-2.5), 100, reset),
+            new(now.AddMinutes(-30), 100, reset)
+        };
+
+        var analysis = QuotaAnalytics.AnalyzeBucket(bucket, unsortedHistory, now);
+
+        Assert.NotNull(analysis.BurnRatePercentPerHour);
+        Assert.InRange(analysis.BurnRatePercentPerHour.Value, 95.0, 105.0);
+        Assert.Equal(QuotaPaceStatus.DepletingBeforeReset, analysis.Status);
+    }
+
     private static QuotaSnapshot MakeSnapshot(DateTimeOffset capturedAtUtc, double fiveHourFraction, DateTimeOffset resetUtc)
     {
         var buckets = new List<QuotaBucket>

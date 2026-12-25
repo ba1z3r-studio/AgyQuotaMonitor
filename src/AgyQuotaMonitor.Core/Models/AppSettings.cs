@@ -35,7 +35,7 @@ public sealed record AppSettings
 
     public int PollIntervalMinutes { get; init; } = SmartPollInterval;
     public ThemePreference Theme { get; init; } = ThemePreference.System;
-    public bool LaunchAtStartup { get; init; } = false;
+    public bool LaunchAtStartup { get; init; }
     public int LowQuotaAlertPercent { get; init; } = 20;
     public int CriticalQuotaAlertPercent { get; init; } = 5;
     public bool NotifyOnQuotaReset { get; init; } = true;
@@ -44,7 +44,7 @@ public sealed record AppSettings
     public bool WatchCliActivity { get; init; } = true;
     public bool ExportStatusJson { get; init; } = true;
     public bool CheckForUpdates { get; init; } = true;
-    public string? CustomAgyPath { get; init; } = null;
+    public string? CustomAgyPath { get; init; }
     public bool ShowTaskbarWidget { get; init; } = true;
     public TaskbarWidgetPosition TaskbarWidgetPosition { get; init; } = TaskbarWidgetPosition.NearTray;
 

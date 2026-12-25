@@ -15,6 +15,7 @@ public sealed class StatusJsonExporter
     };
 
     private readonly string _statusPath;
+    private readonly object _writeLock = new();
 
     public StatusJsonExporter(string? baseDirectory = null)
     {
@@ -79,11 +80,14 @@ public sealed class StatusJsonExporter
                 Groups: groups);
 
             var json = JsonSerializer.Serialize(payload, JsonOptions);
-            var dir = Path.GetDirectoryName(_statusPath)!;
-            Directory.CreateDirectory(dir);
-            var tempPath = Path.Combine(dir, $"{Path.GetFileName(_statusPath)}.{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, _statusPath, overwrite: true);
+            lock (_writeLock)
+            {
+                var dir = Path.GetDirectoryName(_statusPath)!;
+                Directory.CreateDirectory(dir);
+                var tempPath = Path.Combine(dir, $"{Path.GetFileName(_statusPath)}.{Guid.NewGuid():N}.tmp");
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _statusPath, overwrite: true);
+            }
         }
         catch
         {

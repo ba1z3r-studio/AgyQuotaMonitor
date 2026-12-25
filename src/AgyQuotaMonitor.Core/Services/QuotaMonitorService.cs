@@ -7,6 +7,7 @@ public sealed class QuotaMonitorService : IDisposable
 {
     private static readonly TimeSpan ResetBoundaryGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaxResetScheduleHorizon = TimeSpan.FromHours(24);
+    private static readonly TimeSpan DisposeWaitTimeout = TimeSpan.FromMilliseconds(250);
 
     private readonly IAgyCliRunner _cliRunner;
     private readonly SettingsStore _settingsStore;
@@ -16,16 +17,23 @@ public sealed class QuotaMonitorService : IDisposable
     private readonly string _appVersion;
 
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private readonly HashSet<string> _notifiedLowAlertKeys = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _notifiedCriticalAlertKeys = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _previouslyLowBucketIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly object _stateLock = new();
     private readonly object _timerLock = new();
+    private readonly Dictionary<string, DateTimeOffset?> _notifiedLowAlerts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset?> _notifiedCriticalAlerts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _previouslyLowBucketIds = new(StringComparer.OrdinalIgnoreCase);
 
+    private AppSettings _settings;
+    private QuotaSnapshot? _currentSnapshot;
+    private string? _lastError;
+    private bool _isRefreshing;
+    private TimeSpan? _activePollDelay;
     private CancellationTokenSource? _loopCts;
     private Task? _loopTask;
     private Timer? _resetBoundaryTimer;
     private TimeSpan _adaptiveWait;
-    private bool _disposed;
+    private int _disposed;
 
     public QuotaMonitorService(
         IAgyCliRunner cliRunner,
@@ -34,7 +42,7 @@ public sealed class QuotaMonitorService : IDisposable
         QuotaHistoryStore? historyStore = null,
         StatusJsonExporter? statusExporter = null,
         Func<bool>? isOnBattery = null,
-        string appVersion = "1.3.0")
+        string? appVersion = null)
     {
         _cliRunner = cliRunner;
         _settingsStore = settingsStore;
@@ -42,10 +50,12 @@ public sealed class QuotaMonitorService : IDisposable
         HistoryStore = historyStore ?? new QuotaHistoryStore();
         _statusExporter = statusExporter ?? new StatusJsonExporter();
         _isOnBattery = isOnBattery ?? (() => false);
-        _appVersion = appVersion;
+        _appVersion = string.IsNullOrWhiteSpace(appVersion)
+            ? typeof(QuotaMonitorService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0"
+            : appVersion;
 
-        Settings = _settingsStore.LoadSettings();
-        CurrentSnapshot = _settingsStore.LoadCachedSnapshot();
+        _settings = _settingsStore.LoadSettings();
+        _currentSnapshot = _settingsStore.LoadCachedSnapshot();
         _adaptiveWait = _isOnBattery() ? AdaptiveCadencePolicy.BatteryDefaultInterval : AdaptiveCadencePolicy.DefaultInterval;
     }
 
@@ -55,54 +65,98 @@ public sealed class QuotaMonitorService : IDisposable
     public event Action<QuotaGroup, QuotaBucket>? QuotaResetAlertTriggered;
 
     public QuotaHistoryStore HistoryStore { get; }
-    public AppSettings Settings { get; private set; }
-    public QuotaSnapshot? CurrentSnapshot { get; private set; }
-    public string? LastError { get; private set; }
-    public bool IsRefreshing { get; private set; }
-    public TimeSpan? ActivePollDelay { get; private set; }
+
+    public AppSettings Settings
+    {
+        get { lock (_stateLock) return _settings; }
+    }
+
+    public QuotaSnapshot? CurrentSnapshot
+    {
+        get { lock (_stateLock) return _currentSnapshot; }
+    }
+
+    public string? LastError
+    {
+        get { lock (_stateLock) return _lastError; }
+    }
+
+    public bool IsRefreshing
+    {
+        get { lock (_stateLock) return _isRefreshing; }
+    }
+
+    public TimeSpan? ActivePollDelay
+    {
+        get { lock (_stateLock) return _activePollDelay; }
+    }
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public void Start()
     {
         ThrowIfDisposed();
         RestartTimerLoop();
-        if (CurrentSnapshot is not null)
+        var cached = CurrentSnapshot;
+        if (cached is not null)
         {
-            ScheduleResetBoundaryRefresh(CurrentSnapshot);
+            ScheduleResetBoundaryRefresh(cached);
         }
-        _ = RefreshNowAsync();
+        TriggerBackgroundRefresh();
     }
 
     public void UpdateSettings(AppSettings updated)
     {
         ThrowIfDisposed();
         var normalized = updated.Normalize();
-        var intervalChanged = normalized.PollIntervalMinutes != Settings.PollIntervalMinutes;
-        Settings = normalized;
+        bool intervalChanged;
+        QuotaSnapshot? snapshot;
+        string? lastError;
+
+        lock (_stateLock)
+        {
+            intervalChanged = normalized.PollIntervalMinutes != _settings.PollIntervalMinutes;
+            _settings = normalized;
+            if (intervalChanged)
+            {
+                _adaptiveWait = _isOnBattery() ? AdaptiveCadencePolicy.BatteryDefaultInterval : AdaptiveCadencePolicy.DefaultInterval;
+            }
+            snapshot = _currentSnapshot;
+            lastError = _lastError;
+        }
+
         _settingsStore.SaveSettings(normalized);
 
         if (intervalChanged)
         {
-            _adaptiveWait = _isOnBattery() ? AdaptiveCadencePolicy.BatteryDefaultInterval : AdaptiveCadencePolicy.DefaultInterval;
             RestartTimerLoop();
         }
 
-        if (Settings.ExportStatusJson && CurrentSnapshot is not null)
+        if (normalized.ExportStatusJson && snapshot is not null)
         {
-            _statusExporter.Export(CurrentSnapshot, HistoryStore, _appVersion, !string.IsNullOrWhiteSpace(LastError), LastError, _clock());
+            _statusExporter.Export(snapshot, HistoryStore, _appVersion, !string.IsNullOrWhiteSpace(lastError), lastError, _clock());
         }
 
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        RaiseStateChanged();
     }
 
     public Task RefreshIfStaleAsync(TimeSpan maxAge, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        if (IsRefreshing)
+        QuotaSnapshot? snapshot;
+        bool refreshing;
+        lock (_stateLock)
+        {
+            snapshot = _currentSnapshot;
+            refreshing = _isRefreshing;
+        }
+
+        if (refreshing)
         {
             return Task.CompletedTask;
         }
 
-        if (CurrentSnapshot is not null && (_clock() - CurrentSnapshot.CapturedAtUtc) <= maxAge)
+        if (snapshot is not null && (_clock() - snapshot.CapturedAtUtc) <= maxAge)
         {
             return Task.CompletedTask;
         }
@@ -114,108 +168,167 @@ public sealed class QuotaMonitorService : IDisposable
     {
         ThrowIfDisposed();
 
-        await _refreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        CancellationTokenSource linkedCts;
         try
         {
-            IsRefreshing = true;
-            StateChanged?.Invoke(this, EventArgs.Empty);
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
 
-            var now = _clock();
-            var cliResult = await _cliRunner.FetchUsageJsonAsync(Settings.CustomAgyPath, cancellationToken).ConfigureAwait(false);
-            if (!cliResult.IsSuccess)
+        using (linkedCts)
+        {
+            var token = linkedCts.Token;
+            var lockTaken = false;
+            try
             {
-                LastError = cliResult.ErrorMessage ?? "Failed to run agy usage.";
-                if (Settings.ExportStatusJson)
-                {
-                    _statusExporter.Export(CurrentSnapshot, HistoryStore, _appVersion, CurrentSnapshot is not null, LastError, now);
-                }
+                await _refreshLock.WaitAsync(token).ConfigureAwait(false);
+                lockTaken = true;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
                 return;
             }
 
-            var parseResult = AgyUsageParser.Parse(cliResult.StandardOutput, now);
-            if (!parseResult.IsSuccess || parseResult.Snapshot is null)
+            List<(QuotaGroup Group, QuotaBucket Bucket)> lowAlerts = [];
+            List<(QuotaGroup Group, QuotaBucket Bucket)> criticalAlerts = [];
+            List<(QuotaGroup Group, QuotaBucket Bucket)> resetAlerts = [];
+
+            try
             {
-                LastError = parseResult.ErrorMessage ?? "Unable to parse quota output.";
-                if (Settings.ExportStatusJson)
+                if (IsDisposed)
                 {
-                    _statusExporter.Export(CurrentSnapshot, HistoryStore, _appVersion, CurrentSnapshot is not null, LastError, now);
+                    return;
                 }
-                return;
-            }
 
-            var previousSnapshot = CurrentSnapshot;
-            CurrentSnapshot = parseResult.Snapshot;
-            LastError = null;
-            _settingsStore.SaveCachedSnapshot(CurrentSnapshot);
-            HistoryStore.RecordSnapshot(CurrentSnapshot);
-
-            if (Settings.PollIntervalMinutes == AppSettings.SmartPollInterval)
-            {
-                _adaptiveWait = AdaptiveCadencePolicy.ComputeNextDelay(
-                    previousSnapshot,
-                    CurrentSnapshot,
-                    _adaptiveWait,
-                    _isOnBattery());
-                ActivePollDelay = _adaptiveWait;
-            }
-
-            EvaluateAlerts(CurrentSnapshot);
-            ScheduleResetBoundaryRefresh(CurrentSnapshot);
-
-            if (Settings.ExportStatusJson)
-            {
-                _statusExporter.Export(CurrentSnapshot, HistoryStore, _appVersion, isStale: false, error: null, now);
-            }
-        }
-        finally
-        {
-            IsRefreshing = false;
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            _refreshLock.Release();
-        }
-    }
-
-    private void EvaluateAlerts(QuotaSnapshot snapshot)
-    {
-        var lowThreshold = Settings.LowQuotaAlertPercent;
-        var criticalThreshold = Settings.CriticalQuotaAlertPercent;
-        var trackLowThreshold = Math.Max(lowThreshold, 20);
-
-        foreach (var group in snapshot.Groups)
-        {
-            foreach (var bucket in group.Buckets)
-            {
-                var windowKey = $"{bucket.Id}|{bucket.ResetTimeUtc?.ToUnixTimeSeconds() ?? 0}";
-
-                if (criticalThreshold > 0 && bucket.RemainingPercent <= criticalThreshold)
+                AppSettings settingsSnapshot;
+                lock (_stateLock)
                 {
-                    if (_notifiedCriticalAlertKeys.Add(windowKey))
+                    _isRefreshing = true;
+                    settingsSnapshot = _settings;
+                }
+                RaiseStateChanged();
+
+                var now = _clock();
+                var cliResult = await _cliRunner.FetchUsageJsonAsync(settingsSnapshot.CustomAgyPath, token).ConfigureAwait(false);
+                if (IsDisposed || token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (!cliResult.IsSuccess)
+                {
+                    var err = cliResult.ErrorMessage ?? "Failed to run agy usage.";
+                    QuotaSnapshot? cachedSnap;
+                    AppSettings curSettings;
+                    lock (_stateLock)
                     {
-                        CriticalQuotaAlertTriggered?.Invoke(group, bucket);
+                        _lastError = err;
+                        cachedSnap = _currentSnapshot;
+                        curSettings = _settings;
+                    }
+
+                    if (curSettings.ExportStatusJson)
+                    {
+                        _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, err, now);
+                    }
+                    return;
+                }
+
+                var parseResult = AgyUsageParser.Parse(cliResult.StandardOutput, now);
+                if (!parseResult.IsSuccess || parseResult.Snapshot is null)
+                {
+                    var err = parseResult.ErrorMessage ?? "Unable to parse quota output.";
+                    QuotaSnapshot? cachedSnap;
+                    AppSettings curSettings;
+                    lock (_stateLock)
+                    {
+                        _lastError = err;
+                        cachedSnap = _currentSnapshot;
+                        curSettings = _settings;
+                    }
+
+                    if (curSettings.ExportStatusJson)
+                    {
+                        _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, err, now);
+                    }
+                    return;
+                }
+
+                QuotaSnapshot newSnapshot = parseResult.Snapshot;
+                AppSettings latestSettings;
+                lock (_stateLock)
+                {
+                    var previousSnapshot = _currentSnapshot;
+                    _currentSnapshot = newSnapshot;
+                    _lastError = null;
+                    latestSettings = _settings;
+
+                    if (latestSettings.PollIntervalMinutes == AppSettings.SmartPollInterval)
+                    {
+                        _adaptiveWait = AdaptiveCadencePolicy.ComputeNextDelay(
+                            previousSnapshot,
+                            newSnapshot,
+                            _adaptiveWait,
+                            _isOnBattery());
+                        _activePollDelay = _adaptiveWait;
+                    }
+
+                    EvaluateAlertsLocked(newSnapshot, latestSettings, lowAlerts, criticalAlerts, resetAlerts);
+                }
+
+                _settingsStore.SaveCachedSnapshot(newSnapshot);
+                HistoryStore.RecordSnapshot(newSnapshot);
+                ScheduleResetBoundaryRefresh(newSnapshot);
+
+                if (latestSettings.ExportStatusJson)
+                {
+                    _statusExporter.Export(newSnapshot, HistoryStore, _appVersion, isStale: false, error: null, now);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown or caller cancellation
+            }
+            finally
+            {
+                lock (_stateLock)
+                {
+                    _isRefreshing = false;
+                }
+
+                RaiseStateChanged();
+
+                if (lockTaken)
+                {
+                    try
+                    {
+                        _refreshLock.Release();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Service was disposed concurrently
                     }
                 }
-                else
-                {
-                    _notifiedCriticalAlertKeys.Remove(windowKey);
-                }
+            }
 
-                if (lowThreshold > 0 && bucket.RemainingPercent <= lowThreshold)
+            if (!IsDisposed)
+            {
+                foreach (var (group, bucket) in criticalAlerts)
                 {
-                    if (_notifiedLowAlertKeys.Add(windowKey))
-                    {
-                        LowQuotaAlertTriggered?.Invoke(group, bucket);
-                    }
+                    CriticalQuotaAlertTriggered?.Invoke(group, bucket);
                 }
-                else
+                foreach (var (group, bucket) in lowAlerts)
                 {
-                    _notifiedLowAlertKeys.Remove(windowKey);
+                    LowQuotaAlertTriggered?.Invoke(group, bucket);
                 }
-
-                if (bucket.RemainingPercent <= trackLowThreshold)
-                {
-                    _previouslyLowBucketIds.Add(bucket.Id);
-                }
-                else if (bucket.RemainingPercent >= 95 && _previouslyLowBucketIds.Remove(bucket.Id) && Settings.NotifyOnQuotaReset)
+                foreach (var (group, bucket) in resetAlerts)
                 {
                     QuotaResetAlertTriggered?.Invoke(group, bucket);
                 }
@@ -223,11 +336,114 @@ public sealed class QuotaMonitorService : IDisposable
         }
     }
 
+    private void TriggerBackgroundRefresh()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await RefreshNowAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown
+            }
+            catch (ObjectDisposedException)
+            {
+                // Expected during shutdown
+            }
+        });
+    }
+
+    private void RaiseStateChanged()
+    {
+        if (!IsDisposed)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void EvaluateAlertsLocked(
+        QuotaSnapshot snapshot,
+        AppSettings settings,
+        List<(QuotaGroup Group, QuotaBucket Bucket)> lowAlerts,
+        List<(QuotaGroup Group, QuotaBucket Bucket)> criticalAlerts,
+        List<(QuotaGroup Group, QuotaBucket Bucket)> resetAlerts)
+    {
+        var lowThreshold = settings.LowQuotaAlertPercent;
+        var criticalThreshold = settings.CriticalQuotaAlertPercent;
+        var trackLowThreshold = Math.Max(lowThreshold, 20);
+        var seenBucketIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in snapshot.Groups)
+        {
+            foreach (var bucket in group.Buckets)
+            {
+                seenBucketIds.Add(bucket.Id);
+
+                if (criticalThreshold > 0 && bucket.RemainingPercent <= criticalThreshold)
+                {
+                    var alreadyNotified = _notifiedCriticalAlerts.TryGetValue(bucket.Id, out var prevReset) &&
+                                          AdaptiveCadencePolicy.IsSameWindow(prevReset, bucket.ResetTimeUtc);
+                    if (!alreadyNotified)
+                    {
+                        _notifiedCriticalAlerts[bucket.Id] = bucket.ResetTimeUtc;
+                        criticalAlerts.Add((group, bucket));
+                    }
+                }
+                else
+                {
+                    _notifiedCriticalAlerts.Remove(bucket.Id);
+                }
+
+                if (lowThreshold > 0 && bucket.RemainingPercent <= lowThreshold)
+                {
+                    var alreadyNotified = _notifiedLowAlerts.TryGetValue(bucket.Id, out var prevReset) &&
+                                          AdaptiveCadencePolicy.IsSameWindow(prevReset, bucket.ResetTimeUtc);
+                    if (!alreadyNotified)
+                    {
+                        _notifiedLowAlerts[bucket.Id] = bucket.ResetTimeUtc;
+                        lowAlerts.Add((group, bucket));
+                    }
+                }
+                else
+                {
+                    _notifiedLowAlerts.Remove(bucket.Id);
+                }
+
+                if (bucket.RemainingPercent <= trackLowThreshold)
+                {
+                    _previouslyLowBucketIds.Add(bucket.Id);
+                }
+                else if (bucket.RemainingPercent >= 95 && _previouslyLowBucketIds.Remove(bucket.Id) && settings.NotifyOnQuotaReset)
+                {
+                    resetAlerts.Add((group, bucket));
+                }
+            }
+        }
+
+        // Prune buckets no longer present in the snapshot to keep alert state bounded.
+        foreach (var id in _notifiedCriticalAlerts.Keys.Where(k => !seenBucketIds.Contains(k)).ToList())
+        {
+            _notifiedCriticalAlerts.Remove(id);
+        }
+        foreach (var id in _notifiedLowAlerts.Keys.Where(k => !seenBucketIds.Contains(k)).ToList())
+        {
+            _notifiedLowAlerts.Remove(id);
+        }
+        _previouslyLowBucketIds.RemoveWhere(id => !seenBucketIds.Contains(id));
+    }
+
     private void ScheduleResetBoundaryRefresh(QuotaSnapshot snapshot)
     {
         lock (_timerLock)
         {
-            if (_disposed)
+            if (IsDisposed)
             {
                 return;
             }
@@ -267,14 +483,7 @@ public sealed class QuotaMonitorService : IDisposable
                 due = TimeSpan.FromSeconds(5);
             }
 
-            _resetBoundaryTimer ??= new Timer(_ =>
-            {
-                if (!_disposed)
-                {
-                    _ = RefreshNowAsync();
-                }
-            }, null, Timeout.Infinite, Timeout.Infinite);
-
+            _resetBoundaryTimer ??= new Timer(_ => TriggerBackgroundRefresh(), null, Timeout.Infinite, Timeout.Infinite);
             _resetBoundaryTimer.Change(due, Timeout.InfiniteTimeSpan);
         }
     }
@@ -287,17 +496,31 @@ public sealed class QuotaMonitorService : IDisposable
             _loopCts?.Dispose();
             _loopCts = null;
 
-            if (_disposed || Settings.PollIntervalMinutes == 0)
+            int pollMinutes;
+            TimeSpan adaptiveWait;
+            lock (_stateLock)
             {
-                ActivePollDelay = null;
+                pollMinutes = _settings.PollIntervalMinutes;
+                adaptiveWait = _adaptiveWait;
+            }
+
+            if (IsDisposed || pollMinutes == 0)
+            {
+                lock (_stateLock)
+                {
+                    _activePollDelay = null;
+                }
                 return;
             }
 
             var cts = new CancellationTokenSource();
             _loopCts = cts;
-            ActivePollDelay = Settings.PollIntervalMinutes == AppSettings.SmartPollInterval
-                ? _adaptiveWait
-                : TimeSpan.FromMinutes(Settings.PollIntervalMinutes);
+            lock (_stateLock)
+            {
+                _activePollDelay = pollMinutes == AppSettings.SmartPollInterval
+                    ? adaptiveWait
+                    : TimeSpan.FromMinutes(pollMinutes);
+            }
             _loopTask = Task.Run(() => RunPollingLoopAsync(cts.Token), cts.Token);
         }
     }
@@ -306,14 +529,23 @@ public sealed class QuotaMonitorService : IDisposable
     {
         try
         {
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && !IsDisposed)
             {
-                var delay = Settings.PollIntervalMinutes == AppSettings.SmartPollInterval
-                    ? _adaptiveWait
-                    : TimeSpan.FromMinutes(Math.Max(1, Settings.PollIntervalMinutes));
+                TimeSpan delay;
+                lock (_stateLock)
+                {
+                    delay = _settings.PollIntervalMinutes == AppSettings.SmartPollInterval
+                        ? _adaptiveWait
+                        : TimeSpan.FromMinutes(Math.Max(1, _settings.PollIntervalMinutes));
+                    _activePollDelay = delay;
+                }
 
-                ActivePollDelay = delay;
                 await Task.Delay(delay, ct).ConfigureAwait(false);
+                if (IsDisposed || ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 await RefreshNowAsync(ct).ConfigureAwait(false);
             }
         }
@@ -321,21 +553,33 @@ public sealed class QuotaMonitorService : IDisposable
         {
             // Expected on settings change or shutdown
         }
+        catch (ObjectDisposedException)
+        {
+            // Expected during shutdown
+        }
     }
 
     private void ThrowIfDisposed()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
+        try
+        {
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed
+        }
+
         lock (_timerLock)
         {
             _loopCts?.Cancel();
@@ -344,6 +588,22 @@ public sealed class QuotaMonitorService : IDisposable
             _resetBoundaryTimer?.Dispose();
             _resetBoundaryTimer = null;
         }
-        _refreshLock.Dispose();
+
+        var acquired = false;
+        try
+        {
+            acquired = _refreshLock.Wait(DisposeWaitTimeout);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed
+        }
+
+        _disposeCts.Dispose();
+        if (acquired)
+        {
+            _refreshLock.Release();
+            _refreshLock.Dispose();
+        }
     }
 }

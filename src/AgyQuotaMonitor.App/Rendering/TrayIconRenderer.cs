@@ -43,12 +43,12 @@ internal static class TrayIconRenderer
 
             if (displayMode == UsageDisplayMode.Used)
             {
-                label = lowestBucket.UsedPercent.ToString();
+                label = lowestBucket.UsedPercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 fillFraction = lowestBucket.UsedFraction;
             }
             else
             {
-                label = lowestBucket.RemainingPercent.ToString();
+                label = lowestBucket.RemainingPercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 fillFraction = lowestBucket.RemainingFraction;
             }
         }

@@ -141,6 +141,70 @@ public sealed class QuotaMonitorServiceTests : IDisposable
         Assert.Equal(2, runner.CallCount);
     }
 
+    [Fact]
+    public async Task RefreshNowAsync_LowQuotaAlertDeduplicatesAcrossMinorResetDrift()
+    {
+        var store = new SettingsStore(_tempDir);
+        var runner = new FakeCliRunner();
+        using var service = new QuotaMonitorService(
+            runner,
+            store,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir));
+
+        var alertCount = 0;
+        service.LowQuotaAlertTriggered += (_, _) => alertCount++;
+
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.15, 0.90, "2026-12-13T08:00:00Z"), "");
+        await service.RefreshNowAsync();
+        // 5-minute reset jitter within the same window must NOT re-fire alert
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.14, 0.90, "2026-12-13T08:05:00Z"), "");
+        await service.RefreshNowAsync();
+        Assert.Equal(1, alertCount);
+
+        // Truly new reset window MUST fire again
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.14, 0.90, "2026-12-13T13:00:00Z"), "");
+        await service.RefreshNowAsync();
+        Assert.Equal(2, alertCount);
+    }
+
+    [Fact]
+    public async Task Dispose_DuringInFlightRefresh_DoesNotThrow()
+    {
+        var store = new SettingsStore(_tempDir);
+        var runner = new BlockingCliRunner();
+        var service = new QuotaMonitorService(
+            runner,
+            store,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir));
+
+        var refreshTask = service.RefreshNowAsync();
+        await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        service.Dispose();
+        runner.Release.TrySetResult(AgyCliResult.Failure("cancelled"));
+
+        var exception = await Record.ExceptionAsync(async () => await refreshTask);
+        Assert.Null(exception);
+    }
+
+    [Fact]
+    public void AgyCliRunner_IsValidCustomExecutablePath_OnlyAllowsExistingAgyExe()
+    {
+        var validDir = Path.Combine(_tempDir, "valid");
+        Directory.CreateDirectory(validDir);
+        var validPath = Path.Combine(validDir, "agy.exe");
+        var spoofPath = Path.Combine(validDir, "not-agy.exe");
+        File.WriteAllText(validPath, string.Empty);
+        File.WriteAllText(spoofPath, string.Empty);
+
+        Assert.True(AgyCliRunner.IsValidCustomExecutablePath(validPath));
+        Assert.False(AgyCliRunner.IsValidCustomExecutablePath(spoofPath));
+        Assert.False(AgyCliRunner.IsValidCustomExecutablePath(Path.Combine(validDir, "missing", "agy.exe")));
+        Assert.False(AgyCliRunner.IsValidCustomExecutablePath("   "));
+    }
+
     private static string BuildJson(double fiveHourFraction, double weeklyFraction, string resetTimeUtc) => $$"""
         {
           "status": "SUCCESS",
@@ -182,6 +246,19 @@ public sealed class QuotaMonitorServiceTests : IDisposable
         {
             CallCount++;
             return Task.FromResult(NextResult);
+        }
+    }
+
+    private sealed class BlockingCliRunner : IAgyCliRunner
+    {
+        public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<AgyCliResult> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<AgyCliResult> FetchUsageJsonAsync(string? customExecutablePath, CancellationToken cancellationToken)
+        {
+            Started.TrySetResult(true);
+            using var ctr = cancellationToken.Register(() => Release.TrySetCanceled(cancellationToken));
+            return await Release.Task.ConfigureAwait(false);
         }
     }
 }

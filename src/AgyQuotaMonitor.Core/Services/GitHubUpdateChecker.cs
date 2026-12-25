@@ -10,16 +10,23 @@ public sealed class GitHubUpdateChecker
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/ba1z3r-studio/AgyQuotaMonitor/releases/latest";
     private const string AllowedReleaseUrlPrefix = "https://github.com/ba1z3r-studio/AgyQuotaMonitor/";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
+    private static readonly HttpClient SharedHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    })
+    {
+        Timeout = RequestTimeout
+    };
 
-    public async Task<AppUpdateInfo?> CheckForUpdateAsync(Version currentVersion, CancellationToken cancellationToken)
+    public static async Task<AppUpdateInfo?> CheckForUpdateAsync(Version currentVersion, CancellationToken cancellationToken)
     {
         try
         {
-            using var client = new HttpClient { Timeout = RequestTimeout };
-            client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AgyQuotaMonitor", currentVersion.ToString(3)));
-            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("AgyQuotaMonitor", currentVersion.ToString(3)));
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
-            using var response = await client.GetAsync(LatestReleaseApiUrl, cancellationToken).ConfigureAwait(false);
+            using var response = await SharedHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -70,8 +77,7 @@ public sealed class GitHubUpdateChecker
             }
 
             var cleanTag = tagName.Trim().TrimStart('v', 'V');
-            var dashIndex = cleanTag.IndexOf('-');
-            if (dashIndex >= 0)
+            if (cleanTag.Contains('-'))
             {
                 // Ignore pre-release semver tags
                 return null;

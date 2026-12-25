@@ -48,6 +48,7 @@ public sealed class AgyActivityWatcher : IDisposable
                 var watcher = new FileSystemWatcher(_watchDirectory)
                 {
                     IncludeSubdirectories = true,
+                    InternalBufferSize = 65536,
                     NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
                     EnableRaisingEvents = true
                 };
@@ -55,6 +56,7 @@ public sealed class AgyActivityWatcher : IDisposable
                 watcher.Changed += OnFsEvent;
                 watcher.Created += OnFsEvent;
                 watcher.Renamed += OnFsEvent;
+                watcher.Error += OnFsError;
 
                 _watcher = watcher;
                 IsWatching = true;
@@ -80,6 +82,7 @@ public sealed class AgyActivityWatcher : IDisposable
                 _watcher.Changed -= OnFsEvent;
                 _watcher.Created -= OnFsEvent;
                 _watcher.Renamed -= OnFsEvent;
+                _watcher.Error -= OnFsError;
                 _watcher.Dispose();
                 _watcher = null;
             }
@@ -105,6 +108,28 @@ public sealed class AgyActivityWatcher : IDisposable
         }
     }
 
+    private void OnFsError(object sender, ErrorEventArgs e)
+    {
+        var shouldRestart = false;
+        lock (_lock)
+        {
+            if (_disposed || !IsWatching)
+            {
+                return;
+            }
+
+            _debounceTimer ??= new Timer(OnDebounceElapsed, null, Timeout.Infinite, Timeout.Infinite);
+            _debounceTimer.Change(_debounceDelay, Timeout.InfiniteTimeSpan);
+            shouldRestart = e.GetException() is InternalBufferOverflowException or IOException;
+        }
+
+        if (shouldRestart)
+        {
+            Stop();
+            Start();
+        }
+    }
+
     private void OnDebounceElapsed(object? state)
     {
         lock (_lock)
@@ -115,8 +140,11 @@ public sealed class AgyActivityWatcher : IDisposable
             }
 
             var now = DateTimeOffset.UtcNow;
-            if (now - _lastTriggeredUtc < _minCooldown)
+            var elapsed = now - _lastTriggeredUtc;
+            if (elapsed < _minCooldown)
             {
+                var remaining = _minCooldown - elapsed;
+                _debounceTimer?.Change(remaining + TimeSpan.FromMilliseconds(50), Timeout.InfiniteTimeSpan);
                 return;
             }
 

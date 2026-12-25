@@ -18,6 +18,7 @@ using Forms = System.Windows.Forms;
 
 namespace AgyQuotaMonitor.App;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WPF Application releases owned resources in OnExit.")]
 public partial class App : Application
 {
     private const string MutexName = @"Local\AgyQuotaMonitor_SingleInstance";
@@ -37,17 +38,36 @@ public partial class App : Application
     private TaskbarWidgetWindow? _taskbarWidgetWindow;
 
     private Forms.NotifyIcon? _notifyIcon;
+    private Forms.ContextMenuStrip? _trayContextMenu;
     private Drawing.Icon? _activeTrayIcon;
+    private TrayIconRenderKey? _lastTrayIconKey;
     private Forms.ToolStripMenuItem? _taskbarPillMenuItem;
     private Forms.ToolStripMenuItem? _startupMenuItem;
     private Forms.ToolStripMenuItem? _autoRefreshMenu;
+
+    private readonly record struct TrayIconRenderKey(
+        int? DisplayPercent,
+        QuotaHealthStatus? Health,
+        bool IsLoading,
+        bool HasError,
+        bool HasSnapshot,
+        UsageDisplayMode DisplayMode,
+        TrayIconStyle Style);
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        DispatcherUnhandledException += (_, args) => { args.Handled = true; };
-        TaskScheduler.UnobservedTaskException += (_, args) => args.SetObserved();
+        DispatcherUnhandledException += (_, args) =>
+        {
+            DiagnosticLogger.LogException("DispatcherUnhandledException", args.Exception);
+            args.Handled = true;
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            DiagnosticLogger.LogException("UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
 
         var isIsolated = e.Args.Any(a => string.Equals(a, "--isolated", StringComparison.OrdinalIgnoreCase));
         var showOnLaunch = e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase));
@@ -96,7 +116,7 @@ public partial class App : Application
             new AgyCliRunner(),
             settingsStore,
             isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
-            appVersion: "1.3.0");
+            appVersion: AppVersionInfo.DisplayVersion);
 
         if (!isIsolated)
         {
@@ -155,6 +175,8 @@ public partial class App : Application
             InitializeTrayIcon();
             SyncTrayState();
 
+            _themeManager.ThemeApplied += OnThemeApplied;
+
             _activityWatcher = new AgyActivityWatcher();
             _activityWatcher.ActivityDetected += (_, _) => _ = _monitorService?.RefreshNowAsync();
             SyncActivityWatcher();
@@ -169,6 +191,7 @@ public partial class App : Application
             {
                 SyncTrayState();
                 SyncActivityWatcher();
+                SyncUpdateChecker();
             }
         });
 
@@ -202,7 +225,7 @@ public partial class App : Application
         _monitorService.Start();
         if (!isIsolated)
         {
-            StartPassiveUpdateCheck();
+            SyncUpdateChecker();
         }
 
         if (showOnLaunch)
@@ -236,9 +259,38 @@ public partial class App : Application
         }
     }
 
-    private void StartPassiveUpdateCheck()
+    private void OnThemeApplied(object? sender, bool isDark)
     {
-        if (_monitorService is null || !_monitorService.Settings.CheckForUpdates)
+        if (_trayContextMenu is null)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_trayContextMenu is not null)
+            {
+                TrayMenuRenderer.ApplyTheme(_trayContextMenu, isDark);
+            }
+        });
+    }
+
+    private void SyncUpdateChecker()
+    {
+        if (_monitorService is null)
+        {
+            return;
+        }
+
+        if (!_monitorService.Settings.CheckForUpdates)
+        {
+            _updateCheckCts?.Cancel();
+            _updateCheckCts?.Dispose();
+            _updateCheckCts = null;
+            return;
+        }
+
+        if (_updateCheckCts is not null)
         {
             return;
         }
@@ -249,17 +301,37 @@ public partial class App : Application
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
-                var checker = new GitHubUpdateChecker();
-                var update = await checker.CheckForUpdateAsync(new Version(1, 3, 0), token).ConfigureAwait(false);
-                if (update is not null && !token.IsCancellationRequested)
+                await Task.Delay(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+                var quickRetriesRemaining = 3;
+
+                while (!token.IsCancellationRequested)
                 {
-                    _ = Dispatcher.BeginInvoke(() => _flyoutViewModel?.SetAvailableUpdate(update));
+                    var update = await GitHubUpdateChecker.CheckForUpdateAsync(AppVersionInfo.CurrentVersion, token).ConfigureAwait(false);
+                    if (update is not null && !token.IsCancellationRequested)
+                    {
+                        _ = Dispatcher.BeginInvoke(() => _flyoutViewModel?.SetAvailableUpdate(update));
+                        await Task.Delay(TimeSpan.FromHours(6), token).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (quickRetriesRemaining > 0)
+                    {
+                        quickRetriesRemaining--;
+                        await Task.Delay(TimeSpan.FromMinutes(2), token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await Task.Delay(TimeSpan.FromHours(6), token).ConfigureAwait(false);
+                    }
                 }
             }
-            catch
+            catch (OperationCanceledException)
             {
-                // Passive check should never interrupt startup
+                // Expected when disabled or shutting down
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLogger.LogException("UpdateChecker", ex);
             }
         }, token);
     }
@@ -327,6 +399,9 @@ public partial class App : Application
         contextMenu.Items.Add(new Forms.ToolStripSeparator());
         contextMenu.Items.Add(exitItem);
 
+        _trayContextMenu = contextMenu;
+        TrayMenuRenderer.ApplyTheme(_trayContextMenu, _themeManager?.IsDarkActive ?? true);
+
         _notifyIcon = new Forms.NotifyIcon
         {
             Visible = true,
@@ -372,17 +447,38 @@ public partial class App : Application
             return;
         }
 
-        var newIcon = TrayIconRenderer.CreateQuotaIcon(
-            _monitorService.CurrentSnapshot,
-            _monitorService.IsRefreshing,
-            !string.IsNullOrWhiteSpace(_monitorService.LastError),
-            _monitorService.Settings.DisplayMode,
-            _monitorService.Settings.TrayStyle);
+        var snapshot = _monitorService.CurrentSnapshot;
+        var hasError = !string.IsNullOrWhiteSpace(_monitorService.LastError);
+        var isRefreshing = _monitorService.IsRefreshing;
+        var displayMode = _monitorService.Settings.DisplayMode;
+        var trayStyle = _monitorService.Settings.TrayStyle;
+        var lowestBucket = snapshot?.GetLowestFiveHourBucket();
+        var renderKey = new TrayIconRenderKey(
+            lowestBucket is null
+                ? null
+                : (displayMode == UsageDisplayMode.Used ? lowestBucket.UsedPercent : lowestBucket.RemainingPercent),
+            lowestBucket?.HealthStatus,
+            isRefreshing,
+            hasError,
+            snapshot is not null,
+            displayMode,
+            trayStyle);
 
-        var previousIcon = _activeTrayIcon;
-        _activeTrayIcon = newIcon;
-        _notifyIcon.Icon = newIcon;
-        previousIcon?.Dispose();
+        if (_lastTrayIconKey != renderKey)
+        {
+            var newIcon = TrayIconRenderer.CreateQuotaIcon(
+                snapshot,
+                isRefreshing,
+                hasError,
+                displayMode,
+                trayStyle);
+
+            var previousIcon = _activeTrayIcon;
+            _activeTrayIcon = newIcon;
+            _notifyIcon.Icon = newIcon;
+            previousIcon?.Dispose();
+            _lastTrayIconKey = renderKey;
+        }
 
         _notifyIcon.Text = QuotaFormatter.FormatTrayTooltip(
             _monitorService.CurrentSnapshot,
@@ -484,6 +580,11 @@ public partial class App : Application
         }
 
         _activeTrayIcon?.Dispose();
+        if (_themeManager is not null)
+        {
+            _themeManager.ThemeApplied -= OnThemeApplied;
+        }
+
         _monitorService?.Dispose();
         _themeManager?.Dispose();
         _showFlyoutEvent?.Dispose();

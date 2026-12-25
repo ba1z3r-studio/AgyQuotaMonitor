@@ -110,7 +110,7 @@ internal static class TaskbarInterop
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    private static extern int GetClassName(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetWinEventHook(
@@ -288,9 +288,9 @@ internal static class TaskbarInterop
 
     private static string GetWindowClassName(IntPtr hwnd)
     {
-        var sb = new StringBuilder(128);
-        var len = GetClassName(hwnd, sb, sb.Capacity);
-        return len > 0 ? sb.ToString(0, len) : string.Empty;
+        var buffer = new char[128];
+        var len = GetClassName(hwnd, buffer, buffer.Length);
+        return len > 0 ? new string(buffer, 0, len) : string.Empty;
     }
 
     private static PixelRect ToPixelRect(RECT r) => new(r.Left, r.Top, r.Right, r.Bottom);

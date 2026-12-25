@@ -68,4 +68,44 @@ public sealed class AgyUsageParserTests
         var badJsonResult = AgyUsageParser.Parse("{not-valid-json", DateTimeOffset.UtcNow);
         Assert.False(badJsonResult.IsSuccess);
     }
+
+    [Fact]
+    public void Parse_ValidJsonMentioningAgyLoginInDescription_StillSucceeds()
+    {
+        const string json = """
+            {"status":"SUCCESS","command":{"name":"usage","data":{"description":"Run agy login only if expired.","groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour Limit","window":"5h","remaining_fraction":0.64,"reset_time":"2026-12-13T07:41:44Z"}]}]}}}
+            """;
+
+        var result = AgyUsageParser.Parse(json, DateTimeOffset.UtcNow);
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(64, result.Snapshot.GetLowestFiveHourBucket()!.RemainingPercent);
+    }
+
+    [Fact]
+    public void Parse_LogNoiseWithBracesBeforeJson_ExtractsValidPayload()
+    {
+        const string noisyOutput = """
+            [debug] context={session:123}
+            {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour Limit","window":"5h","remaining_fraction":0.55}]}]}}}
+            [debug] done={ok:true}
+            """;
+
+        var result = AgyUsageParser.Parse(noisyOutput, DateTimeOffset.UtcNow);
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(55, result.Snapshot.GetLowestFiveHourBucket()!.RemainingPercent);
+    }
+
+    [Fact]
+    public void Parse_MissingRemainingFraction_ReturnsFailureInsteadOfZeroPercent()
+    {
+        const string missingFractionJson = """
+            {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour Limit","window":"5h"}]}]}}}
+            """;
+
+        var result = AgyUsageParser.Parse(missingFractionJson, DateTimeOffset.UtcNow);
+        Assert.False(result.IsSuccess);
+        Assert.Contains("remaining_fraction", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
 }

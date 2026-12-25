@@ -27,8 +27,8 @@ internal sealed class TaskbarWidgetViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public string FiveHourLabel => "5h";
-    public string WeeklyLabel => "Wk";
+    public static string FiveHourLabel => "5h";
+    public static string WeeklyLabel => "Wk";
 
     public string FiveHourValueText
     {

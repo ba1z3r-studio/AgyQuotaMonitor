@@ -86,19 +86,60 @@ internal partial class QuotaFlyoutWindow : Window
 
     private void PositionNearTaskbar()
     {
-        var workArea = SystemParameters.WorkArea;
         var width = ActualWidth > 0 ? ActualWidth : Width;
         var height = ActualHeight > 0 ? ActualHeight : 320;
         const double margin = 12.0;
 
+        var workArea = SystemParameters.WorkArea;
+        var isTopTaskbar = false;
+
+        var env = TaskbarInterop.CaptureLayout();
+        if (env.TaskbarAvailable && !env.MonitorRect.IsEmpty)
+        {
+            var dpiScale = env.DpiScale > 0 ? env.DpiScale : 1.0;
+            var source = PresentationSource.FromVisual(this);
+            if (source?.CompositionTarget is not null)
+            {
+                var scaleX = source.CompositionTarget.TransformToDevice.M11;
+                if (scaleX > 0)
+                {
+                    dpiScale = scaleX;
+                }
+            }
+
+            var monRect = env.MonitorRect;
+            var tbRect = env.TaskbarRect;
+            var centerPt = _anchorDipRect.HasValue
+                ? new System.Drawing.Point(
+                    (int)Math.Round((_anchorDipRect.Value.Left + (_anchorDipRect.Value.Width / 2.0)) * dpiScale),
+                    (int)Math.Round((_anchorDipRect.Value.Top + (_anchorDipRect.Value.Height / 2.0)) * dpiScale))
+                : new System.Drawing.Point(
+                    monRect.Left + (monRect.Width / 2),
+                    monRect.Top + (monRect.Height / 2));
+
+            var screen = System.Windows.Forms.Screen.FromPoint(centerPt);
+            var wa = screen.WorkingArea;
+            workArea = new Rect(
+                wa.Left / dpiScale,
+                wa.Top / dpiScale,
+                wa.Width / dpiScale,
+                wa.Height / dpiScale);
+
+            isTopTaskbar = tbRect.Top <= monRect.Top + 4 && tbRect.Bottom < monRect.Top + (monRect.Height / 2);
+        }
+
         var left = _anchorDipRect.HasValue
             ? _anchorDipRect.Value.Left + ((_anchorDipRect.Value.Width - width) / 2.0)
             : workArea.Right - width - margin;
-        var top = workArea.Bottom - height - margin;
+
+        var top = isTopTaskbar
+            ? workArea.Top + margin
+            : workArea.Bottom - height - margin;
 
         var maxLeft = Math.Max(workArea.Left + margin, workArea.Right - width - margin);
+        var maxTop = Math.Max(workArea.Top + margin, workArea.Bottom - height - margin);
         Left = Math.Clamp(left, workArea.Left + margin, maxLeft);
-        Top = Math.Max(workArea.Top + margin, top);
+        Top = Math.Clamp(top, workArea.Top + margin, maxTop);
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -130,5 +171,12 @@ internal partial class QuotaFlyoutWindow : Window
     private void OnThemeApplied(object? sender, bool isDark)
     {
         DwmWindowHelper.ApplyWindowChrome(this, isDark);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _countdownTimer.Stop();
+        _themeManager.ThemeApplied -= OnThemeApplied;
+        base.OnClosed(e);
     }
 }

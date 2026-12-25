@@ -185,10 +185,10 @@ internal static class WindowsHeadlessProcessRunner
             var commandLineText = string.IsNullOrWhiteSpace(arguments)
                 ? $"\"{exePath}\""
                 : $"\"{exePath}\" {arguments}";
-            var cmdLine = new StringBuilder(commandLineText);
+            var cmdLine = (commandLineText + '\0').ToCharArray();
 
             var launched = CreateProcessW(
-                null,
+                exePath,
                 cmdLine,
                 IntPtr.Zero,
                 IntPtr.Zero,
@@ -232,7 +232,13 @@ internal static class WindowsHeadlessProcessRunner
                 return AgyCliResult.Failure($"Unable to assign {Path.GetFileName(exePath)} to job object: Win32 error {assignErr}.");
             }
 
-            _ = ResumeThread(hThread);
+            var resumeResult = ResumeThread(hThread);
+            if (resumeResult == unchecked((uint)-1))
+            {
+                var resumeErr = Marshal.GetLastWin32Error();
+                TerminateProcess(hProcess, 1);
+                return AgyCliResult.Failure($"Unable to resume {Path.GetFileName(exePath)}: Win32 error {resumeErr}.");
+            }
             CloseHandle(hThread);
             hThread = IntPtr.Zero;
 
@@ -246,8 +252,10 @@ internal static class WindowsHeadlessProcessRunner
             var ptyOutStream = new FileStream(ptyOutRead, FileAccess.Read, bufferSize: 4096, isAsync: false);
             ptyOutRead = null;
 
-            var stdoutTask = ReadTextToEndAsync(stdoutStream);
-            var stderrTask = ReadTextToEndAsync(stderrStream);
+            var stdoutBuffer = new LockedTextBuffer();
+            var stderrBuffer = new LockedTextBuffer();
+            var stdoutTask = ReadTextChunksAsync(stdoutStream, stdoutBuffer);
+            var stderrTask = ReadTextChunksAsync(stderrStream, stderrBuffer);
             var ptyDrainTask = DrainStreamAsync(ptyOutStream);
 
             var exitedBeforeTimeout = await WaitForProcessExitAsync(hProcess, timeoutCts.Token).ConfigureAwait(false);
@@ -266,9 +274,9 @@ internal static class WindowsHeadlessProcessRunner
                 ptyInWrite = null;
 
                 await Task.WhenAll(
-                    stdoutTask.WaitAsync(PipeDrainSafetyTimeout),
-                    stderrTask.WaitAsync(PipeDrainSafetyTimeout),
-                    ptyDrainTask.WaitAsync(PipeDrainSafetyTimeout))
+                    stdoutTask.WaitAsync(PipeDrainSafetyTimeout, CancellationToken.None),
+                    stderrTask.WaitAsync(PipeDrainSafetyTimeout, CancellationToken.None),
+                    ptyDrainTask.WaitAsync(PipeDrainSafetyTimeout, CancellationToken.None))
                     .ContinueWith(_ => { }, TaskScheduler.Default)
                     .ConfigureAwait(false);
 
@@ -297,7 +305,7 @@ internal static class WindowsHeadlessProcessRunner
             try
             {
                 await Task.WhenAll(stdoutTask, stderrTask, ptyDrainTask)
-                    .WaitAsync(PipeDrainSafetyTimeout)
+                    .WaitAsync(PipeDrainSafetyTimeout, CancellationToken.None)
                     .ConfigureAwait(false);
             }
             catch (TimeoutException)
@@ -305,8 +313,8 @@ internal static class WindowsHeadlessProcessRunner
                 // Bounded safety wait elapsed; proceed with whatever was already read.
             }
 
-            var stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : string.Empty;
-            var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty;
+            var stdout = stdoutBuffer.GetText();
+            var stderr = stderrBuffer.GetText();
 
             if (exitCode != 0 && string.IsNullOrWhiteSpace(stdout))
             {
@@ -401,14 +409,48 @@ internal static class WindowsHeadlessProcessRunner
         }
     }
 
-    private static Task<string> ReadTextToEndAsync(FileStream stream)
+    private sealed class LockedTextBuffer
+    {
+        private readonly object _lock = new();
+        private readonly StringBuilder _builder = new();
+
+        public void Append(char[] buffer, int count)
+        {
+            lock (_lock)
+            {
+                _builder.Append(buffer, 0, count);
+            }
+        }
+
+        public string GetText()
+        {
+            lock (_lock)
+            {
+                return _builder.ToString();
+            }
+        }
+    }
+
+    private static Task ReadTextChunksAsync(FileStream stream, LockedTextBuffer target)
     {
         return Task.Run(() =>
         {
             using (stream)
             using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
-                return reader.ReadToEnd();
+                var buffer = new char[4096];
+                try
+                {
+                    int read;
+                    while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        target.Append(buffer, read);
+                    }
+                }
+                catch
+                {
+                    // Expected if pipe is torn down after timeout/cancel.
+                }
             }
         });
     }
@@ -438,6 +480,7 @@ internal static class WindowsHeadlessProcessRunner
     {
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var waitHandle = new ProcessWaitHandle(hProcess);
+        using var unregisteredEvent = new ManualResetEvent(false);
         RegisteredWaitHandle? regWait = null;
         CancellationTokenRegistration ctr = default;
 
@@ -471,7 +514,10 @@ internal static class WindowsHeadlessProcessRunner
         finally
         {
             ctr.Dispose();
-            regWait?.Unregister(null);
+            if (regWait is not null && regWait.Unregister(unregisteredEvent))
+            {
+                unregisteredEvent.WaitOne(TimeSpan.FromSeconds(1));
+            }
         }
     }
 
@@ -634,7 +680,7 @@ internal static class WindowsHeadlessProcessRunner
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateProcessW(
         string? lpApplicationName,
-        StringBuilder lpCommandLine,
+        [In, Out] char[] lpCommandLine,
         IntPtr lpProcessAttributes,
         IntPtr lpThreadAttributes,
         [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles,

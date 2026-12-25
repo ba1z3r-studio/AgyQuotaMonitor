@@ -13,9 +13,6 @@ using AgyQuotaMonitor.Core.Services;
 
 namespace AgyQuotaMonitor.App.ViewModels;
 
-internal sealed record PollIntervalOption(int Minutes, string Label);
-internal sealed record AlertThresholdOption(int Percent, string Label);
-
 internal sealed class FlyoutViewModel : INotifyPropertyChanged
 {
     private readonly QuotaMonitorService _monitor;
@@ -35,6 +32,8 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     private string _updatedAgoText = "Checking...";
     private string _autoRefreshStatusText = "Auto: Smart";
     private DateTimeOffset? _lastCapturedAtUtc;
+    private QuotaSnapshot? _lastRenderedSnapshot;
+    private UsageDisplayMode _lastRenderedDisplayMode;
     private AppUpdateInfo? _availableUpdate;
 
     public FlyoutViewModel(
@@ -49,24 +48,6 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         _hideFlyout = hideFlyout;
         _exitApplication = exitApplication;
         _hasSessionThemeOverride = hasSessionThemeOverride;
-
-        PollIntervalOptions =
-        [
-            new PollIntervalOption(AppSettings.SmartPollInterval, "Smart"),
-            new PollIntervalOption(0, "Manual"),
-            new PollIntervalOption(1, "1 min"),
-            new PollIntervalOption(5, "5 min"),
-            new PollIntervalOption(10, "10 min"),
-            new PollIntervalOption(15, "15 min"),
-            new PollIntervalOption(30, "30 min")
-        ];
-
-        AlertThresholdOptions =
-        [
-            new AlertThresholdOption(0, "Off"),
-            new AlertThresholdOption(20, "Below 20%"),
-            new AlertThresholdOption(10, "Below 10%")
-        ];
 
         RefreshNowCommand = new RelayCommand(() => _ = _monitor.RefreshNowAsync(), () => !IsRefreshing);
         ToggleSettingsCommand = new RelayCommand(() => IsSettingsOpen = !IsSettingsOpen);
@@ -131,8 +112,6 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<QuotaGroupViewModel> Groups { get; } = [];
-    public IReadOnlyList<PollIntervalOption> PollIntervalOptions { get; }
-    public IReadOnlyList<AlertThresholdOption> AlertThresholdOptions { get; }
 
     public RelayCommand RefreshNowCommand { get; }
     public RelayCommand ToggleSettingsCommand { get; }
@@ -148,7 +127,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public RelayCommand SetTrayStyleCommand { get; }
     public RelayCommand SetTaskbarWidgetPositionCommand { get; }
 
-    public string HeaderSubtitle => "Active agy account";
+    public static string HeaderSubtitle => "Active agy account";
 
     public bool HasData
     {
@@ -242,6 +221,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public bool IsPollManual => SelectedPollInterval == 0;
     public bool IsPoll1 => SelectedPollInterval == 1;
     public bool IsPoll5 => SelectedPollInterval == 5;
+    public bool IsPoll10 => SelectedPollInterval == 10;
     public bool IsPoll15 => SelectedPollInterval == 15;
     public bool IsPoll30 => SelectedPollInterval == 30;
 
@@ -463,17 +443,24 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         HasError = !string.IsNullOrWhiteSpace(error);
         ErrorMessage = error ?? string.Empty;
 
+        var displayMode = _monitor.Settings.DisplayMode;
         if (snapshot is not null)
         {
             _lastCapturedAtUtc = snapshot.CapturedAtUtc;
-            Groups.Clear();
-            foreach (var group in snapshot.Groups)
+            if (!ReferenceEquals(snapshot, _lastRenderedSnapshot) || displayMode != _lastRenderedDisplayMode)
             {
-                Groups.Add(new QuotaGroupViewModel(
-                    group,
-                    now,
-                    _monitor.Settings.DisplayMode,
-                    _monitor.HistoryStore.GetBucketHistory));
+                Groups.Clear();
+                foreach (var group in snapshot.Groups)
+                {
+                    Groups.Add(new QuotaGroupViewModel(
+                        group,
+                        now,
+                        displayMode,
+                        _monitor.HistoryStore.GetBucketHistory));
+                }
+
+                _lastRenderedSnapshot = snapshot;
+                _lastRenderedDisplayMode = displayMode;
             }
 
             HasData = Groups.Count > 0;
@@ -487,6 +474,8 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         else
         {
             _lastCapturedAtUtc = null;
+            _lastRenderedSnapshot = null;
+            _lastRenderedDisplayMode = displayMode;
             Groups.Clear();
             HasData = false;
             IsStale = false;
@@ -553,6 +542,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(IsPollManual));
         OnPropertyChanged(nameof(IsPoll1));
         OnPropertyChanged(nameof(IsPoll5));
+        OnPropertyChanged(nameof(IsPoll10));
         OnPropertyChanged(nameof(IsPoll15));
         OnPropertyChanged(nameof(IsPoll30));
     }

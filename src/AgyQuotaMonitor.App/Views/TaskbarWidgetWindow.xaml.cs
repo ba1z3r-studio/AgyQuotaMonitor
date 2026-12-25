@@ -24,6 +24,8 @@ internal partial class TaskbarWidgetWindow : Window
     private TaskbarWidgetPosition _position = TaskbarWidgetPosition.NearTray;
     private bool _isEnabledBySetting = true;
     private bool _isShuttingDown;
+    private TaskbarPlacementResult? _lastAppliedPlacement;
+    private bool _forceZOrderRefresh = true;
     private IntPtr _hwnd;
     private IntPtr _foregroundHook;
     private TaskbarInterop.WinEventDelegate? _foregroundDelegate;
@@ -47,7 +49,7 @@ internal partial class TaskbarWidgetWindow : Window
 
         _placementTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(750)
+            Interval = TimeSpan.FromMilliseconds(1500)
         };
         _placementTimer.Tick += (_, _) => UpdatePlacement();
 
@@ -65,6 +67,7 @@ internal partial class TaskbarWidgetWindow : Window
     {
         _isEnabledBySetting = isEnabled;
         _position = position;
+        _forceZOrderRefresh = true;
 
         if (_isShuttingDown)
         {
@@ -74,6 +77,7 @@ internal partial class TaskbarWidgetWindow : Window
         if (!isEnabled)
         {
             _placementTimer.Stop();
+            _lastAppliedPlacement = null;
             if (IsVisible)
             {
                 Hide();
@@ -130,6 +134,7 @@ internal partial class TaskbarWidgetWindow : Window
         {
             if (!_isShuttingDown && _isEnabledBySetting)
             {
+                _forceZOrderRefresh = true;
                 _ = Dispatcher.BeginInvoke(UpdatePlacement);
             }
         };
@@ -149,6 +154,7 @@ internal partial class TaskbarWidgetWindow : Window
     {
         if (!_isShuttingDown && _isEnabledBySetting)
         {
+            _forceZOrderRefresh = true;
             _ = Dispatcher.BeginInvoke(UpdatePlacement);
         }
     }
@@ -157,6 +163,7 @@ internal partial class TaskbarWidgetWindow : Window
     {
         if (!_isShuttingDown && _isEnabledBySetting)
         {
+            _forceZOrderRefresh = true;
             _ = Dispatcher.BeginInvoke(UpdatePlacement);
         }
     }
@@ -196,6 +203,7 @@ internal partial class TaskbarWidgetWindow : Window
 
         if (!placement.ShouldShow)
         {
+            _lastAppliedPlacement = null;
             if (IsVisible)
             {
                 Hide();
@@ -203,9 +211,11 @@ internal partial class TaskbarWidgetWindow : Window
             return;
         }
 
+        var becameVisible = false;
         if (!IsVisible)
         {
             Show();
+            becameVisible = true;
         }
 
         if (_hwnd == IntPtr.Zero)
@@ -214,12 +224,20 @@ internal partial class TaskbarWidgetWindow : Window
             TaskbarInterop.ApplyToolWindowNoActivateStyle(_hwnd);
         }
 
+        if (!becameVisible && !_forceZOrderRefresh && _lastAppliedPlacement == placement)
+        {
+            return;
+        }
+
         TaskbarInterop.PositionTopmostNoActivate(
             _hwnd,
             placement.LeftPx,
             placement.TopPx,
             placement.WidthPx,
             placement.HeightPx);
+
+        _lastAppliedPlacement = placement;
+        _forceZOrderRefresh = false;
     }
 
     private void OnPillMouseLeftButtonUp(object sender, MouseButtonEventArgs e)

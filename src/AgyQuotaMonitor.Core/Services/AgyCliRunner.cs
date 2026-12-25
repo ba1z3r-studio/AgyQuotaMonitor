@@ -7,11 +7,39 @@ public sealed class AgyCliRunner : IAgyCliRunner
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
 
+    internal static bool IsValidCustomExecutablePath(string? customExecutablePath)
+    {
+        if (string.IsNullOrWhiteSpace(customExecutablePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fullPath = Path.GetFullPath(customExecutablePath.Trim());
+            if (!string.Equals(Path.GetFileName(fullPath), "agy.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return File.Exists(fullPath);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static string? ResolveExecutablePath(string? customExecutablePath)
     {
-        if (!string.IsNullOrWhiteSpace(customExecutablePath) && File.Exists(customExecutablePath))
+        if (!string.IsNullOrWhiteSpace(customExecutablePath))
         {
-            return customExecutablePath;
+            if (IsValidCustomExecutablePath(customExecutablePath))
+            {
+                return Path.GetFullPath(customExecutablePath.Trim());
+            }
+
+            return null;
         }
 
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -49,6 +77,11 @@ public sealed class AgyCliRunner : IAgyCliRunner
 
     public async Task<AgyCliResult> FetchUsageJsonAsync(string? customExecutablePath, CancellationToken cancellationToken)
     {
+        if (!string.IsNullOrWhiteSpace(customExecutablePath) && !IsValidCustomExecutablePath(customExecutablePath))
+        {
+            return AgyCliResult.Failure("CustomAgyPath must point to an existing agy.exe executable.");
+        }
+
         var exePath = ResolveExecutablePath(customExecutablePath);
         if (exePath is null)
         {
