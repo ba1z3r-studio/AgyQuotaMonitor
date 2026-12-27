@@ -33,14 +33,14 @@ Stop opening a terminal just to check how much Antigravity quota you have left. 
 
 ## Quick Install (Windows 10 / 11)
 
-1. Download **`AgyQuotaMonitor-Setup-v1.3.1.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
+1. Download **`AgyQuotaMonitor-Setup-v1.3.2.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
 2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\AgyQuotaMonitor\` (no admin prompt required).
 3. Leave **"Start Antigravity Quota Monitor automatically when Windows starts"** checked so it runs in the background after restarts.
 4. Need to remove it later? Uninstall **Antigravity Quota Monitor** anytime from **Windows Settings > Apps > Installed apps**.
 
 ### Portable Option (No Installer)
 
-Prefer not to install anything? Download **`AgyQuotaMonitor-v1.3.1-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
+Prefer not to install anything? Download **`AgyQuotaMonitor-v1.3.2-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
 
 ### Requirements
 
@@ -51,11 +51,11 @@ Prefer not to install anything? Download **`AgyQuotaMonitor-v1.3.1-win-x64.zip`*
 
 - **No password or token access:** The app never reads Antigravity credential, cookie, or session files. It runs your own local `agy.exe usage --json` silently inside a headless Windows Pseudo Console (`ConPTY`) with Job Object child cleanup — zero flashing terminal windows, zero Admin/UAC prompts, and zero lingering background processes.
 - **Local storage only:** Your preferences (`settings.json`), last quota snapshot (`cache.json`), 7-day rolling history (`history.json`), and optional status export (`status.json`) stay on your PC under `%LOCALAPPDATA%\AgyQuotaMonitor\`.
-- **Open source & scanned:** Every release is built from this public source code and scanned on VirusTotal:
-  - **Portable ZIP** (`AgyQuotaMonitor-v1.3.1-win-x64.zip`, `0/66` detections): [View VirusTotal Report](https://www.virustotal.com/gui/file/3044dcb4e8ad383df6c77ec2f2f51de8ab73d8de94ec5088b152a2a82e351d94)
-    - SHA-256: `3044DCB4E8AD383DF6C77EC2F2F51DE8AB73D8DE94EC5088B152A2A82E351D94`
-  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.3.1.exe`, `2/69` — ML heuristic false positives on unsigned Inno Setup installer: `DeepInstinct: MALICIOUS`, `Microsoft: Trojan:Win32/Wacatac.B!ml`; `66/69` clean, `1` timeout): [View VirusTotal Report](https://www.virustotal.com/gui/file/a58e87698dff1b29059b8e1754b6d5d3096f195d7f3c9d024a64a1f74131d432)
-    - SHA-256: `A58E87698DFF1B29059B8E1754B6D5D3096F195D7F3C9D024A64A1F74131D432`
+- **Open source, SLSA-attested & scanned:** Every release is built in GitHub Actions with SLSA build provenance attestations from this public source code and scanned on VirusTotal:
+  - **Portable ZIP** (`AgyQuotaMonitor-v1.3.2-win-x64.zip`, `0/64` detections — `0` malicious, `0` suspicious, `1` timeout): [View VirusTotal Report](https://www.virustotal.com/gui/file/36f5cd122e0c62711ea742f5ebbde02db1486b6100794096ec10e555080ae91c)
+    - SHA-256: `36F5CD122E0C62711EA742F5EBBDE02DB1486B6100794096EC10E555080AE91C`
+  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.3.2.exe`, `0/69` detections — `0` malicious, `0` suspicious, `1` timeout): [View VirusTotal Report](https://www.virustotal.com/gui/file/5b7a2791184b18be59e5568fa7120271ae070829ab806e98bca3e4e795297bb0)
+    - SHA-256: `5B7A2791184B18BE59E5568FA7120271AE070829AB806E98BCA3E4E795297BB0`
 
 ## Architecture & Stack
 
