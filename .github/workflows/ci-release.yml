@@ -33,7 +33,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           [xml]$props = Get-Content "Directory.Build.props"
-          $propsVer = $props.Project.PropertyGroup.Version.Trim()
+          $propsVer = $props.SelectSingleNode("//PropertyGroup/Version").InnerText.Trim()
           if ($propsVer -notmatch '^\d+\.\d+\.\d+$') {
             throw "Invalid Directory.Build.props Version: '$propsVer'"
           }
@@ -90,7 +90,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           [xml]$props = Get-Content "Directory.Build.props"
-          $ver = $props.Project.PropertyGroup.Version.Trim()
+          $ver = $props.SelectSingleNode("//PropertyGroup/Version").InnerText.Trim()
           dotnet publish src/AgyQuotaMonitor.App/AgyQuotaMonitor.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=true `
@@ -147,7 +147,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           [xml]$props = Get-Content "Directory.Build.props"
-          $propsVer = $props.Project.PropertyGroup.Version.Trim()
+          $propsVer = $props.SelectSingleNode("//PropertyGroup/Version").InnerText.Trim()
           if ($propsVer -ne $env:RELEASE_VER) {
             throw "Tag '$env:RELEASE_TAG' base version '$env:RELEASE_VER' does not match Directory.Build.props '$propsVer'"
           }
