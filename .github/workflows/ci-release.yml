@@ -152,14 +152,22 @@ jobs:
             throw "Tag '$env:RELEASE_TAG' base version '$env:RELEASE_VER' does not match Directory.Build.props '$propsVer'"
           }
 
+          $ErrorActionPreference = "Continue"
           $json = gh release view $env:RELEASE_TAG --json isDraft 2>$null
-          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($json)) {
+          $viewExit = $LASTEXITCODE
+          $global:LASTEXITCODE = 0
+          $ErrorActionPreference = "Stop"
+
+          if ($viewExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($json)) {
             $rel = $json | ConvertFrom-Json
             if (-not $rel.isDraft) {
               throw "Release '$env:RELEASE_TAG' is already published. Bump version and push a new tag instead."
             }
             Write-Host "Draft release '$env:RELEASE_TAG' exists; will refresh assets and attestations."
+          } else {
+            Write-Host "No existing release for '$env:RELEASE_TAG'; proceeding to create Draft release."
           }
+          exit 0
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
