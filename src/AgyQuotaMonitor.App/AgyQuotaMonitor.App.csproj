@@ -10,10 +10,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>AgyQuotaMonitor</AssemblyName>
-    <Version>1.3.1</Version>
-    <AnalysisLevel>latest-recommended</AnalysisLevel>
     <TargetLatestRuntimePatch>true</TargetLatestRuntimePatch>
-    <RuntimeFrameworkVersion Condition="'$(SelfContained)' == 'true'">10.0.16</RuntimeFrameworkVersion>
+    <RuntimeFrameworkVersion Condition="'$(SelfContained)' == 'true' and '$(GITHUB_ACTIONS)' != 'true'">10.0.16</RuntimeFrameworkVersion>
     <Product>Antigravity Quota Monitor</Product>
     <Company>ba1z3r-studio</Company>
     <FileDescription>Background Windows tray monitor for Antigravity account quota</FileDescription>

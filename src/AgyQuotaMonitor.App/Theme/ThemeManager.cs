@@ -10,8 +10,8 @@ internal sealed class ThemeManager : IDisposable
     private const string PersonalizeKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private ResourceDictionary? _activeThemeDict;
-    private ThemePreference _preference = ThemePreference.System;
-    private bool _disposed;
+    private volatile ThemePreference _preference = ThemePreference.System;
+    private volatile bool _disposed;
 
     public event EventHandler<bool>? ThemeApplied;
 
@@ -87,7 +87,15 @@ internal sealed class ThemeManager : IDisposable
 
         if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color)
         {
-            Application.Current?.Dispatcher.BeginInvoke(() => ApplyTheme(ThemePreference.System));
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed || _preference != ThemePreference.System || Application.Current is null)
+                {
+                    return;
+                }
+
+                ApplyTheme(ThemePreference.System);
+            });
         }
     }
 

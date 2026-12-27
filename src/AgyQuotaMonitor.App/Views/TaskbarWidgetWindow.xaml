@@ -75,11 +75,9 @@
                 <MenuItem Header="Refresh Now" Click="OnRefreshNowClick" />
                 <Separator />
                 <MenuItem Header="Dock Near Tray"
-                          IsCheckable="True"
                           IsChecked="{Binding IsPositionNearTray, Mode=OneWay}"
                           Click="OnDockNearTrayClick" />
                 <MenuItem Header="Dock on Left"
-                          IsCheckable="True"
                           IsChecked="{Binding IsPositionLeft, Mode=OneWay}"
                           Click="OnDockLeftClick" />
                 <MenuItem Header="Hide Taskbar Pill" Click="OnHideWidgetClick" />

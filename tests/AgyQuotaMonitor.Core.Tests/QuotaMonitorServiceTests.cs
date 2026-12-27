@@ -1,3 +1,4 @@
+using System.Globalization;
 using AgyQuotaMonitor.Core.Models;
 using AgyQuotaMonitor.Core.Services;
 
@@ -17,18 +18,39 @@ public sealed class QuotaMonitorServiceTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
         {
-            Directory.Delete(_tempDir, recursive: true);
+            try
+            {
+                Directory.Delete(_tempDir, recursive: true);
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
         }
+    }
+
+    private QuotaMonitorService CreateService(
+        IAgyCliRunner runner,
+        Func<DateTimeOffset>? clock = null,
+        Action<string, Exception>? onError = null)
+    {
+        var store = new SettingsStore(_tempDir);
+        return new QuotaMonitorService(
+            runner,
+            store,
+            clock: clock,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir));
     }
 
     [Fact]
     public async Task RefreshNowAsync_PreservesPreviousSnapshotOnCliError()
     {
-        var store = new SettingsStore(_tempDir);
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var runner = new FakeCliRunner();
-        using var service = new QuotaMonitorService(runner, store);
+        using var service = CreateService(runner, () => now);
 
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.80, 0.90, "2026-12-13T08:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.80, 0.90, now.AddHours(3), now.AddDays(5)), "");
         await service.RefreshNowAsync();
 
         Assert.NotNull(service.CurrentSnapshot);
@@ -46,21 +68,21 @@ public sealed class QuotaMonitorServiceTests : IDisposable
     [Fact]
     public async Task RefreshNowAsync_LowQuotaAlertFiresOncePerResetWindow()
     {
-        var store = new SettingsStore(_tempDir);
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var runner = new FakeCliRunner();
-        using var service = new QuotaMonitorService(runner, store);
+        using var service = CreateService(runner, () => now);
 
         var alertCount = 0;
         service.LowQuotaAlertTriggered += (_, _) => alertCount++;
 
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.15, 0.90, "2026-12-13T08:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.15, 0.90, now.AddHours(3), now.AddDays(5)), "");
         await service.RefreshNowAsync();
         await service.RefreshNowAsync();
 
         Assert.Equal(1, alertCount);
 
         // New reset window triggers again
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.18, 0.90, "2026-12-13T13:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.18, 0.90, now.AddHours(8), now.AddDays(5)), "");
         await service.RefreshNowAsync();
 
         Assert.Equal(2, alertCount);
@@ -89,27 +111,23 @@ public sealed class QuotaMonitorServiceTests : IDisposable
     [Fact]
     public async Task RefreshNowAsync_FiresCriticalAndQuotaResetAlertsAppropriately()
     {
-        var store = new SettingsStore(_tempDir);
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var runner = new FakeCliRunner();
-        using var service = new QuotaMonitorService(
-            runner,
-            store,
-            historyStore: new QuotaHistoryStore(_tempDir),
-            statusExporter: new StatusJsonExporter(_tempDir));
+        using var service = CreateService(runner, () => now);
 
         var criticalCount = 0;
         var resetCount = 0;
         service.CriticalQuotaAlertTriggered += (_, _) => criticalCount++;
         service.QuotaResetAlertTriggered += (_, _) => resetCount++;
 
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.04, 0.90, "2026-12-13T08:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.04, 0.90, now.AddHours(3), now.AddDays(5)), "");
         await service.RefreshNowAsync();
         await service.RefreshNowAsync();
 
         Assert.Equal(1, criticalCount);
         Assert.Equal(0, resetCount);
 
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(1.00, 0.90, "2026-12-13T13:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(1.00, 0.90, now.AddHours(8), now.AddDays(5)), "");
         await service.RefreshNowAsync();
 
         Assert.Equal(1, resetCount);
@@ -118,17 +136,11 @@ public sealed class QuotaMonitorServiceTests : IDisposable
     [Fact]
     public async Task RefreshIfStaleAsync_SkipsFreshSnapshotAndRefreshesWhenStale()
     {
-        var now = new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero);
-        var store = new SettingsStore(_tempDir);
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var runner = new FakeCliRunner();
-        using var service = new QuotaMonitorService(
-            runner,
-            store,
-            clock: () => now,
-            historyStore: new QuotaHistoryStore(_tempDir),
-            statusExporter: new StatusJsonExporter(_tempDir));
+        using var service = CreateService(runner, () => now);
 
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.75, 0.90, "2026-12-13T15:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.75, 0.90, now.AddHours(5), now.AddDays(5)), "");
         await service.RefreshNowAsync();
         Assert.Equal(1, runner.CallCount);
 
@@ -144,26 +156,23 @@ public sealed class QuotaMonitorServiceTests : IDisposable
     [Fact]
     public async Task RefreshNowAsync_LowQuotaAlertDeduplicatesAcrossMinorResetDrift()
     {
-        var store = new SettingsStore(_tempDir);
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var runner = new FakeCliRunner();
-        using var service = new QuotaMonitorService(
-            runner,
-            store,
-            historyStore: new QuotaHistoryStore(_tempDir),
-            statusExporter: new StatusJsonExporter(_tempDir));
+        using var service = CreateService(runner, () => now);
 
         var alertCount = 0;
         service.LowQuotaAlertTriggered += (_, _) => alertCount++;
 
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.15, 0.90, "2026-12-13T08:00:00Z"), "");
+        var reset = now.AddHours(3);
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.15, 0.90, reset, now.AddDays(5)), "");
         await service.RefreshNowAsync();
         // 5-minute reset jitter within the same window must NOT re-fire alert
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.14, 0.90, "2026-12-13T08:05:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.14, 0.90, reset.AddMinutes(5), now.AddDays(5)), "");
         await service.RefreshNowAsync();
         Assert.Equal(1, alertCount);
 
         // Truly new reset window MUST fire again
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.14, 0.90, "2026-12-13T13:00:00Z"), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.14, 0.90, reset.AddHours(5), now.AddDays(5)), "");
         await service.RefreshNowAsync();
         Assert.Equal(2, alertCount);
     }
@@ -171,13 +180,8 @@ public sealed class QuotaMonitorServiceTests : IDisposable
     [Fact]
     public async Task Dispose_DuringInFlightRefresh_DoesNotThrow()
     {
-        var store = new SettingsStore(_tempDir);
         var runner = new BlockingCliRunner();
-        var service = new QuotaMonitorService(
-            runner,
-            store,
-            historyStore: new QuotaHistoryStore(_tempDir),
-            statusExporter: new StatusJsonExporter(_tempDir));
+        var service = CreateService(runner);
 
         var refreshTask = service.RefreshNowAsync();
         await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -205,7 +209,11 @@ public sealed class QuotaMonitorServiceTests : IDisposable
         Assert.False(AgyCliRunner.IsValidCustomExecutablePath("   "));
     }
 
-    private static string BuildJson(double fiveHourFraction, double weeklyFraction, string resetTimeUtc) => $$"""
+    private static string BuildJson(
+        double fiveHourFraction,
+        double weeklyFraction,
+        DateTimeOffset fiveHourResetUtc,
+        DateTimeOffset weeklyResetUtc) => $$"""
         {
           "status": "SUCCESS",
           "command": {
@@ -219,15 +227,15 @@ public sealed class QuotaMonitorServiceTests : IDisposable
                       "id": "gemini-5h",
                       "name": "Five Hour Limit Remaining",
                       "window": "5h",
-                      "remaining_fraction": {{fiveHourFraction.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
-                      "reset_time": "{{resetTimeUtc}}"
+                      "remaining_fraction": {{fiveHourFraction.ToString(CultureInfo.InvariantCulture)}},
+                      "reset_time": "{{fiveHourResetUtc.UtcDateTime:O}}"
                     },
                     {
                       "id": "gemini-weekly",
                       "name": "Weekly Limit Remaining",
                       "window": "weekly",
-                      "remaining_fraction": {{weeklyFraction.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
-                      "reset_time": "2026-12-20T00:00:00Z"
+                      "remaining_fraction": {{weeklyFraction.ToString(CultureInfo.InvariantCulture)}},
+                      "reset_time": "{{weeklyResetUtc.UtcDateTime:O}}"
                     }
                   ]
                 }

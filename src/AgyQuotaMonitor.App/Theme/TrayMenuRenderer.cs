@@ -76,7 +76,18 @@ internal sealed class TrayMenuRenderer : Forms.ToolStripProfessionalRenderer
         }
 
         var rect = new Rectangle(4, 1, Math.Max(0, e.Item.Width - 8), Math.Max(0, e.Item.Height - 2));
+        if (rect.Width <= 0 || rect.Height <= 0)
+        {
+            return;
+        }
+
         using var brush = new SolidBrush(_hoverBgColor);
+        if (rect.Width < 8 || rect.Height < 8)
+        {
+            e.Graphics.FillRectangle(brush, rect);
+            return;
+        }
+
         using var path = CreateRoundedRect(rect, 4);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.FillPath(brush, path);

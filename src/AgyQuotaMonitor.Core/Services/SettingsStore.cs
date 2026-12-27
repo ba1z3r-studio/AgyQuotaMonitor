@@ -13,6 +13,7 @@ public sealed class SettingsStore
 
     private readonly string _settingsPath;
     private readonly string _cachePath;
+    private readonly object _ioLock = new();
 
     public SettingsStore(string? baseDirectory = null)
     {
@@ -27,20 +28,23 @@ public sealed class SettingsStore
 
     public AppSettings LoadSettings()
     {
-        try
+        lock (_ioLock)
         {
-            if (!File.Exists(_settingsPath))
+            try
+            {
+                if (!File.Exists(_settingsPath))
+                {
+                    return new AppSettings();
+                }
+
+                var json = File.ReadAllText(_settingsPath);
+                var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+                return (loaded ?? new AppSettings()).Normalize();
+            }
+            catch
             {
                 return new AppSettings();
             }
-
-            var json = File.ReadAllText(_settingsPath);
-            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
-            return (loaded ?? new AppSettings()).Normalize();
-        }
-        catch
-        {
-            return new AppSettings();
         }
     }
 
@@ -48,24 +52,31 @@ public sealed class SettingsStore
     {
         var normalized = settings.Normalize();
         var json = JsonSerializer.Serialize(normalized, JsonOptions);
-        WriteAtomic(_settingsPath, json);
+        lock (_ioLock)
+        {
+            AtomicFileWriter.WriteAllTextAtomic(_settingsPath, json);
+        }
     }
 
     public QuotaSnapshot? LoadCachedSnapshot()
     {
-        try
+        lock (_ioLock)
         {
-            if (!File.Exists(_cachePath))
+            try
+            {
+                if (!File.Exists(_cachePath))
+                {
+                    return null;
+                }
+
+                var json = File.ReadAllText(_cachePath);
+                var snapshot = JsonSerializer.Deserialize<QuotaSnapshot>(json, JsonOptions);
+                return IsValidSnapshot(snapshot) ? snapshot : null;
+            }
+            catch
             {
                 return null;
             }
-
-            var json = File.ReadAllText(_cachePath);
-            return JsonSerializer.Deserialize<QuotaSnapshot>(json, JsonOptions);
-        }
-        catch
-        {
-            return null;
         }
     }
 
@@ -74,7 +85,10 @@ public sealed class SettingsStore
         try
         {
             var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-            WriteAtomic(_cachePath, json);
+            lock (_ioLock)
+            {
+                AtomicFileWriter.WriteAllTextAtomic(_cachePath, json);
+            }
         }
         catch
         {
@@ -82,12 +96,33 @@ public sealed class SettingsStore
         }
     }
 
-    private static void WriteAtomic(string targetPath, string content)
+    private static bool IsValidSnapshot(QuotaSnapshot? snapshot)
     {
-        var dir = Path.GetDirectoryName(targetPath)!;
-        Directory.CreateDirectory(dir);
-        var tempPath = Path.Combine(dir, $"{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-        File.WriteAllText(tempPath, content);
-        File.Move(tempPath, targetPath, overwrite: true);
+        if (snapshot?.Groups is null)
+        {
+            return false;
+        }
+
+        foreach (var group in snapshot.Groups)
+        {
+            if (group is null || group.Name is null || group.Buckets is null)
+            {
+                return false;
+            }
+
+            foreach (var bucket in group.Buckets)
+            {
+                if (bucket is null ||
+                    string.IsNullOrWhiteSpace(bucket.Id) ||
+                    string.IsNullOrWhiteSpace(bucket.Name) ||
+                    string.IsNullOrWhiteSpace(bucket.Window) ||
+                    !double.IsFinite(bucket.RemainingFraction))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 }

@@ -9,12 +9,33 @@ internal static class DiagnosticLogger
     private const long MaxLogBytes = 262_144; // 256 KB
     private static readonly object WriteLock = new();
 
-    private static readonly string LogDirectory = Path.Combine(
+    private static string _logDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AgyQuotaMonitor");
 
-    private static readonly string LogPath = Path.Combine(LogDirectory, "diagnostics.log");
-    private static readonly string RotatedLogPath = Path.Combine(LogDirectory, "diagnostics.log.1");
+    public static void ConfigureDirectory(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return;
+        }
+
+        lock (WriteLock)
+        {
+            _logDirectory = directory;
+        }
+    }
+
+    public static string CurrentLogPath
+    {
+        get
+        {
+            lock (WriteLock)
+            {
+                return Path.Combine(_logDirectory, "diagnostics.log");
+            }
+        }
+    }
 
     public static void LogException(string source, Exception? exception)
     {
@@ -31,31 +52,25 @@ internal static class DiagnosticLogger
               .Append("] [")
               .Append(source)
               .Append("] ")
-              .Append(exception.GetType().FullName)
-              .Append(": ")
-              .AppendLine(exception.Message);
-
-            if (!string.IsNullOrWhiteSpace(exception.StackTrace))
-            {
-                sb.AppendLine(exception.StackTrace);
-            }
-
-            sb.AppendLine();
+              .AppendLine(exception.ToString())
+              .AppendLine();
 
             lock (WriteLock)
             {
-                Directory.CreateDirectory(LogDirectory);
+                Directory.CreateDirectory(_logDirectory);
+                var logPath = Path.Combine(_logDirectory, "diagnostics.log");
+                var rotatedLogPath = Path.Combine(_logDirectory, "diagnostics.log.1");
 
-                if (File.Exists(LogPath))
+                if (File.Exists(logPath))
                 {
-                    var info = new FileInfo(LogPath);
+                    var info = new FileInfo(logPath);
                     if (info.Length > MaxLogBytes)
                     {
-                        File.Move(LogPath, RotatedLogPath, overwrite: true);
+                        File.Move(logPath, rotatedLogPath, overwrite: true);
                     }
                 }
 
-                File.AppendAllText(LogPath, sb.ToString(), Encoding.UTF8);
+                File.AppendAllText(logPath, sb.ToString(), new UTF8Encoding(false));
             }
         }
         catch

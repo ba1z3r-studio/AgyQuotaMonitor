@@ -11,41 +11,42 @@ using Microsoft.Win32;
 
 namespace AgyQuotaMonitor.App.Views;
 
-internal partial class TaskbarWidgetWindow : Window
+internal sealed partial class TaskbarWidgetWindow : Window
 {
-    private readonly TaskbarWidgetViewModel _viewModel;
     private readonly Action<Rect?> _onToggleFlyout;
+    private readonly Action<Rect?> _onShowFlyout;
     private readonly Action _onRefreshNow;
     private readonly Action<TaskbarWidgetPosition> _onSetPosition;
     private readonly Action _onHideWidget;
     private readonly Action _onExitApp;
     private readonly DispatcherTimer _placementTimer;
 
-    private TaskbarWidgetPosition _position = TaskbarWidgetPosition.NearTray;
-    private bool _isEnabledBySetting = true;
-    private bool _isShuttingDown;
-    private TaskbarPlacementResult? _lastAppliedPlacement;
-    private bool _forceZOrderRefresh = true;
     private IntPtr _hwnd;
     private IntPtr _foregroundHook;
     private TaskbarInterop.WinEventDelegate? _foregroundDelegate;
+    private bool _isEnabledBySetting;
+    private TaskbarWidgetPosition _position = TaskbarWidgetPosition.NearTray;
+    private bool _isShuttingDown;
+    private TaskbarPlacementResult? _lastAppliedPlacement;
+    private bool _forceZOrderRefresh;
 
     public TaskbarWidgetWindow(
         TaskbarWidgetViewModel viewModel,
         Action<Rect?> onToggleFlyout,
+        Action<Rect?> onShowFlyout,
         Action onRefreshNow,
         Action<TaskbarWidgetPosition> onSetPosition,
         Action onHideWidget,
         Action onExitApp)
     {
         InitializeComponent();
-        _viewModel = viewModel;
+        DataContext = viewModel;
         _onToggleFlyout = onToggleFlyout;
+        _onShowFlyout = onShowFlyout;
         _onRefreshNow = onRefreshNow;
         _onSetPosition = onSetPosition;
         _onHideWidget = onHideWidget;
         _onExitApp = onExitApp;
-        DataContext = _viewModel;
 
         _placementTimer = new DispatcherTimer
         {
@@ -56,7 +57,7 @@ internal partial class TaskbarWidgetWindow : Window
         SourceInitialized += OnSourceInitialized;
         SizeChanged += (_, _) =>
         {
-            if (!_isShuttingDown && _isEnabledBySetting)
+            if (!_isShuttingDown && _isEnabledBySetting && IsVisible)
             {
                 UpdatePlacement();
             }
@@ -85,13 +86,6 @@ internal partial class TaskbarWidgetWindow : Window
             return;
         }
 
-        if (!IsVisible)
-        {
-            // Ensure HWND is created so SourceInitialized & UpdateLayout work
-            Show();
-        }
-
-        UpdateLayout();
         if (!_placementTimer.IsEnabled)
         {
             _placementTimer.Start();
@@ -102,6 +96,20 @@ internal partial class TaskbarWidgetWindow : Window
     public void ShutdownWidget()
     {
         _isShuttingDown = true;
+        CleanupNativeResources();
+
+        try
+        {
+            Close();
+        }
+        catch
+        {
+            // Ignore errors during application exit
+        }
+    }
+
+    private void CleanupNativeResources()
+    {
         _placementTimer.Stop();
 
         SystemEvents.DisplaySettingsChanged -= OnSystemLayoutChanged;
@@ -114,15 +122,13 @@ internal partial class TaskbarWidgetWindow : Window
         }
 
         _foregroundDelegate = null;
+    }
 
-        try
-        {
-            Close();
-        }
-        catch
-        {
-            // Ignore errors during application exit
-        }
+    protected override void OnClosed(EventArgs e)
+    {
+        _isShuttingDown = true;
+        CleanupNativeResources();
+        base.OnClosed(e);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -178,6 +184,7 @@ internal partial class TaskbarWidgetWindow : Window
         var env = TaskbarInterop.CaptureLayout();
         if (!env.TaskbarAvailable)
         {
+            _lastAppliedPlacement = null;
             if (IsVisible)
             {
                 Hide();
@@ -185,22 +192,7 @@ internal partial class TaskbarWidgetWindow : Window
             return;
         }
 
-        var widthDip = Math.Max(ActualWidth, 128.0);
-        var heightDip = Math.Max(ActualHeight, 36.0);
-        var widthPx = Math.Max(80, (int)Math.Ceiling(widthDip * env.DpiScale));
-        var heightPx = Math.Max(24, (int)Math.Ceiling(heightDip * env.DpiScale));
-        var gapPx = Math.Max(4, (int)Math.Round(8.0 * env.DpiScale));
-
-        var placement = TaskbarWidgetPlacement.Compute(new TaskbarLayoutInput(
-            env.TaskbarRect,
-            env.TrayNotifyRect,
-            env.MonitorRect,
-            widthPx,
-            heightPx,
-            gapPx,
-            _position,
-            env.IsFullscreenAppActive));
-
+        var placement = ComputePlacement(env);
         if (!placement.ShouldShow)
         {
             _lastAppliedPlacement = null;
@@ -216,6 +208,15 @@ internal partial class TaskbarWidgetWindow : Window
         {
             Show();
             becameVisible = true;
+            UpdateLayout();
+            var refined = ComputePlacement(env);
+            if (!refined.ShouldShow)
+            {
+                _lastAppliedPlacement = null;
+                Hide();
+                return;
+            }
+            placement = refined;
         }
 
         if (_hwnd == IntPtr.Zero)
@@ -240,6 +241,25 @@ internal partial class TaskbarWidgetWindow : Window
         _forceZOrderRefresh = false;
     }
 
+    private TaskbarPlacementResult ComputePlacement(TaskbarEnvironmentSnapshot env)
+    {
+        var widthDip = Math.Max(ActualWidth, 128.0);
+        var heightDip = Math.Max(ActualHeight, 36.0);
+        var widthPx = Math.Max(80, (int)Math.Ceiling(widthDip * env.DpiScale));
+        var heightPx = Math.Max(24, (int)Math.Ceiling(heightDip * env.DpiScale));
+        var gapPx = Math.Max(4, (int)Math.Round(8.0 * env.DpiScale));
+
+        return TaskbarWidgetPlacement.Compute(new TaskbarLayoutInput(
+            env.TaskbarRect,
+            env.TrayNotifyRect,
+            env.MonitorRect,
+            widthPx,
+            heightPx,
+            gapPx,
+            _position,
+            env.IsFullscreenAppActive));
+    }
+
     private void OnPillMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         var anchorRect = GetCurrentAnchorDipRect();
@@ -257,7 +277,7 @@ internal partial class TaskbarWidgetWindow : Window
         return new Rect(Left, Top, ActualWidth, ActualHeight);
     }
 
-    private void OnShowQuotaClick(object sender, RoutedEventArgs e) => _onToggleFlyout(GetCurrentAnchorDipRect());
+    private void OnShowQuotaClick(object sender, RoutedEventArgs e) => _onShowFlyout(GetCurrentAnchorDipRect());
     private void OnRefreshNowClick(object sender, RoutedEventArgs e) => _onRefreshNow();
     private void OnDockNearTrayClick(object sender, RoutedEventArgs e) => _onSetPosition(TaskbarWidgetPosition.NearTray);
     private void OnDockLeftClick(object sender, RoutedEventArgs e) => _onSetPosition(TaskbarWidgetPosition.Left);

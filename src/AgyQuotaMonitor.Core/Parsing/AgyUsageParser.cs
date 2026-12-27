@@ -34,35 +34,28 @@ public static class AgyUsageParser
                     continue;
                 }
 
-                if (root.TryGetProperty("status", out var statusProp))
+                if (TryGetStringProperty(root, "status", out var statusText) &&
+                    !string.IsNullOrEmpty(statusText) &&
+                    !string.Equals(statusText, "SUCCESS", StringComparison.OrdinalIgnoreCase))
                 {
-                    var statusText = statusProp.GetString();
-                    if (!string.IsNullOrEmpty(statusText) &&
-                        !string.Equals(statusText, "SUCCESS", StringComparison.OrdinalIgnoreCase))
+                    TryGetStringProperty(root, "response", out var responseErr);
+
+                    if (!string.IsNullOrWhiteSpace(responseErr) && ContainsAuthFailure(responseErr))
                     {
-                        var responseErr = root.TryGetProperty("response", out var respProp)
-                            ? respProp.GetString()
-                            : null;
-
-                        if (!string.IsNullOrWhiteSpace(responseErr) && ContainsAuthFailure(responseErr))
-                        {
-                            return QuotaParseResult.Failure("Not signed in to Antigravity. Run 'agy login' in a terminal, then click Retry.");
-                        }
-
-                        return QuotaParseResult.Failure(string.IsNullOrWhiteSpace(responseErr)
-                            ? $"agy usage returned status '{statusText}'."
-                            : responseErr.Trim());
+                        return QuotaParseResult.Failure("Not signed in to Antigravity. Run 'agy login' in a terminal, then click Retry.");
                     }
+
+                    return QuotaParseResult.Failure(string.IsNullOrWhiteSpace(responseErr)
+                        ? $"agy usage returned status '{statusText}'."
+                        : responseErr.Trim());
                 }
 
-                if (root.TryGetProperty("command", out var cmdProp) &&
-                    cmdProp.TryGetProperty("data", out var dataProp) &&
+                if (TryGetObjectProperty(root, "command", out var cmdProp) &&
+                    TryGetObjectProperty(cmdProp, "data", out var dataProp) &&
                     dataProp.TryGetProperty("groups", out var groupsProp) &&
                     groupsProp.ValueKind == JsonValueKind.Array)
                 {
-                    var summaryDescription = dataProp.TryGetProperty("description", out var descProp)
-                        ? descProp.GetString()
-                        : null;
+                    TryGetStringProperty(dataProp, "description", out var summaryDescription);
 
                     var groups = ParseGroupsFromJson(groupsProp, out var bucketError);
                     if (bucketError is not null)
@@ -70,20 +63,21 @@ public static class AgyUsageParser
                         return QuotaParseResult.Failure(bucketError);
                     }
 
+                    if (groups.Count == 0 || groups.All(g => g.Buckets.Count == 0))
+                    {
+                        return QuotaParseResult.Failure("No valid quota buckets found in agy usage output.");
+                    }
+
                     return QuotaParseResult.Success(new QuotaSnapshot(capturedAtUtc, summaryDescription, groups));
                 }
 
-                if (root.TryGetProperty("response", out var tsvRespProp) &&
-                    tsvRespProp.ValueKind == JsonValueKind.String)
+                if (TryGetStringProperty(root, "response", out var tsvText) &&
+                    !string.IsNullOrWhiteSpace(tsvText))
                 {
-                    var tsvText = tsvRespProp.GetString();
-                    if (!string.IsNullOrWhiteSpace(tsvText))
+                    var tsvGroups = ParseGroupsFromTsv(tsvText);
+                    if (tsvGroups.Count > 0)
                     {
-                        var tsvGroups = ParseGroupsFromTsv(tsvText);
-                        if (tsvGroups.Count > 0)
-                        {
-                            return QuotaParseResult.Success(new QuotaSnapshot(capturedAtUtc, null, tsvGroups));
-                        }
+                        return QuotaParseResult.Success(new QuotaSnapshot(capturedAtUtc, null, tsvGroups));
                     }
                 }
             }
@@ -119,18 +113,36 @@ public static class AgyUsageParser
 
         foreach (var groupEl in groupsProp.EnumerateArray())
         {
-            var groupName = groupEl.TryGetProperty("name", out var gName) ? gName.GetString() ?? "Unknown Group" : "Unknown Group";
-            var groupDesc = groupEl.TryGetProperty("description", out var gDesc) ? gDesc.GetString() : null;
+            if (groupEl.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var groupName = TryGetStringProperty(groupEl, "name", out var gName) && !string.IsNullOrWhiteSpace(gName)
+                ? gName
+                : "Unknown Group";
+            TryGetStringProperty(groupEl, "description", out var groupDesc);
             var buckets = new List<QuotaBucket>();
 
             if (groupEl.TryGetProperty("buckets", out var bucketsProp) && bucketsProp.ValueKind == JsonValueKind.Array)
             {
                 foreach (var bucketEl in bucketsProp.EnumerateArray())
                 {
-                    var id = bucketEl.TryGetProperty("id", out var bId) ? bId.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N");
-                    var name = bucketEl.TryGetProperty("name", out var bName) ? bName.GetString() ?? "Limit" : "Limit";
-                    var window = bucketEl.TryGetProperty("window", out var bWin) ? bWin.GetString() ?? string.Empty : string.Empty;
-                    var desc = bucketEl.TryGetProperty("description", out var bDesc) ? bDesc.GetString() : null;
+                    if (bucketEl.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var id = TryGetStringProperty(bucketEl, "id", out var bId) && !string.IsNullOrWhiteSpace(bId)
+                        ? bId
+                        : Guid.NewGuid().ToString("N");
+                    var name = TryGetStringProperty(bucketEl, "name", out var bName) && !string.IsNullOrWhiteSpace(bName)
+                        ? bName
+                        : "Limit";
+                    var window = TryGetStringProperty(bucketEl, "window", out var bWin) && bWin is not null
+                        ? bWin
+                        : string.Empty;
+                    TryGetStringProperty(bucketEl, "description", out var desc);
 
                     if (!bucketEl.TryGetProperty("remaining_fraction", out var fracProp) ||
                         fracProp.ValueKind != JsonValueKind.Number ||
@@ -183,7 +195,8 @@ public static class AgyUsageParser
             var bucketName = parts[1].Trim();
             var pctText = parts[2].Trim().TrimEnd('%');
 
-            if (!double.TryParse(pctText, NumberStyles.Float, CultureInfo.InvariantCulture, out var pct))
+            if (!double.TryParse(pctText, NumberStyles.Float, CultureInfo.InvariantCulture, out var pct) ||
+                !double.IsFinite(pct))
             {
                 continue;
             }
@@ -349,6 +362,34 @@ public static class AgyUsageParser
                 }
             }
         }
+    }
+
+    private static bool TryGetStringProperty(JsonElement obj, string propertyName, out string? value)
+    {
+        value = null;
+        if (obj.ValueKind == JsonValueKind.Object &&
+            obj.TryGetProperty(propertyName, out var prop) &&
+            prop.ValueKind == JsonValueKind.String)
+        {
+            value = prop.GetString();
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryGetObjectProperty(JsonElement obj, string propertyName, out JsonElement value)
+    {
+        value = default;
+        if (obj.ValueKind == JsonValueKind.Object &&
+            obj.TryGetProperty(propertyName, out var prop) &&
+            prop.ValueKind == JsonValueKind.Object)
+        {
+            value = prop;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool ContainsAuthFailure(string text)

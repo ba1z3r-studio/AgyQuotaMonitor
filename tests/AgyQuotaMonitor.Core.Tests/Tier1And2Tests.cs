@@ -170,6 +170,58 @@ public sealed class Tier1And2Tests : IDisposable
             }
             """;
         Assert.Null(GitHubUpdateChecker.ParseLatestReleaseJson(foreignJson, current));
+
+        var draftJson = """
+            {
+              "tag_name": "v9.9.9",
+              "html_url": "https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/tag/v9.9.9",
+              "draft": true,
+              "prerelease": false
+            }
+            """;
+        Assert.Null(GitHubUpdateChecker.ParseLatestReleaseJson(draftJson, current));
+
+        var prereleaseJson = """
+            {
+              "tag_name": "v9.9.9",
+              "html_url": "https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/tag/v9.9.9",
+              "draft": false,
+              "prerelease": true
+            }
+            """;
+        Assert.Null(GitHubUpdateChecker.ParseLatestReleaseJson(prereleaseJson, current));
+
+        var rcTagJson = """
+            {
+              "tag_name": "v9.9.9-rc1",
+              "html_url": "https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/tag/v9.9.9-rc1",
+              "draft": false,
+              "prerelease": false
+            }
+            """;
+        Assert.Null(GitHubUpdateChecker.ParseLatestReleaseJson(rcTagJson, current));
+
+        var traversalJson = """
+            {
+              "tag_name": "v9.9.9",
+              "html_url": "https://github.com/ba1z3r-studio/AgyQuotaMonitor/../../evil/repo",
+              "draft": false,
+              "prerelease": false
+            }
+            """;
+        Assert.Null(GitHubUpdateChecker.ParseLatestReleaseJson(traversalJson, current));
+
+        var fourPartSameJson = """
+            {
+              "tag_name": "v1.1.0.0",
+              "html_url": "https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/tag/v1.1.0.0",
+              "draft": false,
+              "prerelease": false
+            }
+            """;
+        Assert.Null(GitHubUpdateChecker.ParseLatestReleaseJson(fourPartSameJson, current));
+
+        Assert.NotNull(GitHubUpdateChecker.ParseLatestReleaseJson(newerJson, new Version(1, 1)));
     }
 
     [Fact]

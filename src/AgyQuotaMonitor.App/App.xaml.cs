@@ -27,11 +27,18 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _showFlyoutEvent;
     private CancellationTokenSource? _ipcCts;
+    private Task? _ipcTask;
     private CancellationTokenSource? _updateCheckCts;
+    private bool _isIsolated;
 
     private ThemeManager? _themeManager;
     private QuotaMonitorService? _monitorService;
     private AgyActivityWatcher? _activityWatcher;
+    private EventHandler? _stateChangedHandler;
+    private Action<QuotaGroup, QuotaBucket>? _lowAlertHandler;
+    private Action<QuotaGroup, QuotaBucket>? _criticalAlertHandler;
+    private Action<QuotaGroup, QuotaBucket>? _resetAlertHandler;
+    private EventHandler? _activityDetectedHandler;
     private FlyoutViewModel? _flyoutViewModel;
     private QuotaFlyoutWindow? _flyoutWindow;
     private TaskbarWidgetViewModel? _taskbarWidgetViewModel;
@@ -69,10 +76,18 @@ public partial class App : Application
             args.SetObserved();
         };
 
+        SessionEnding += (_, _) => Shutdown(0);
+
         var isIsolated = e.Args.Any(a => string.Equals(a, "--isolated", StringComparison.OrdinalIgnoreCase));
         var showOnLaunch = e.Args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase));
         var isPinned = e.Args.Any(a => string.Equals(a, "--pinned", StringComparison.OrdinalIgnoreCase));
         var sessionTheme = ParseThemeArg(e.Args);
+        _isIsolated = isIsolated;
+        if (isIsolated && !showOnLaunch)
+        {
+            // Prevent headless unexitable preview process under OnExplicitShutdown.
+            showOnLaunch = true;
+        }
 
         if (!isIsolated)
         {
@@ -93,6 +108,7 @@ public partial class App : Application
         {
             settingsDir = Path.Combine(Path.GetTempPath(), "AgyQuotaMonitor-Preview");
             Directory.CreateDirectory(settingsDir);
+            DiagnosticLogger.ConfigureDirectory(settingsDir);
             var realCache = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "AgyQuotaMonitor",
@@ -116,10 +132,12 @@ public partial class App : Application
             new AgyCliRunner(),
             settingsStore,
             isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
-            appVersion: AppVersionInfo.DisplayVersion);
+            appVersion: AppVersionInfo.DisplayVersion,
+            onError: (src, ex) => DiagnosticLogger.LogException(src, ex));
 
         if (!isIsolated)
         {
+            StartupManager.RefreshPathIfMoved();
             var registryStartupEnabled = StartupManager.IsEnabled();
             if (_monitorService.Settings.LaunchAtStartup != registryStartupEnabled)
             {
@@ -155,6 +173,7 @@ public partial class App : Application
             _taskbarWidgetWindow = new TaskbarWidgetWindow(
                 _taskbarWidgetViewModel,
                 anchorRect => ToggleFlyout(anchorRect),
+                anchorRect => _flyoutWindow?.ShowFlyout(anchorRect),
                 () => _ = _monitorService?.RefreshNowAsync(),
                 pos =>
                 {
@@ -178,24 +197,26 @@ public partial class App : Application
             _themeManager.ThemeApplied += OnThemeApplied;
 
             _activityWatcher = new AgyActivityWatcher();
-            _activityWatcher.ActivityDetected += (_, _) => _ = _monitorService?.RefreshNowAsync();
+            _activityDetectedHandler = (_, _) => _ = _monitorService?.RefreshNowAsync();
+            _activityWatcher.ActivityDetected += _activityDetectedHandler;
             SyncActivityWatcher();
 
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
 
-        _monitorService.StateChanged += (_, _) => Dispatcher.BeginInvoke(() =>
+        _stateChangedHandler = (_, _) => Dispatcher.BeginInvoke(() =>
         {
             _flyoutViewModel?.SyncFromService();
-            if (!isIsolated)
+            if (!_isIsolated)
             {
                 SyncTrayState();
                 SyncActivityWatcher();
                 SyncUpdateChecker();
             }
         });
+        _monitorService.StateChanged += _stateChangedHandler;
 
-        _monitorService.LowQuotaAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
+        _lowAlertHandler = (group, bucket) => Dispatcher.BeginInvoke(() =>
         {
             _notifyIcon?.ShowBalloonTip(
                 5000,
@@ -203,8 +224,9 @@ public partial class App : Application
                 $"{group.Name} ({bucket.WindowLabel}) is at {bucket.RemainingPercent}% remaining.",
                 Forms.ToolTipIcon.Warning);
         });
+        _monitorService.LowQuotaAlertTriggered += _lowAlertHandler;
 
-        _monitorService.CriticalQuotaAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
+        _criticalAlertHandler = (group, bucket) => Dispatcher.BeginInvoke(() =>
         {
             _notifyIcon?.ShowBalloonTip(
                 6000,
@@ -212,8 +234,9 @@ public partial class App : Application
                 $"{group.Name} ({bucket.WindowLabel}) dropped to {bucket.RemainingPercent}% remaining.",
                 Forms.ToolTipIcon.Error);
         });
+        _monitorService.CriticalQuotaAlertTriggered += _criticalAlertHandler;
 
-        _monitorService.QuotaResetAlertTriggered += (group, bucket) => Dispatcher.BeginInvoke(() =>
+        _resetAlertHandler = (group, bucket) => Dispatcher.BeginInvoke(() =>
         {
             _notifyIcon?.ShowBalloonTip(
                 4500,
@@ -221,6 +244,7 @@ public partial class App : Application
                 $"{group.Name} ({bucket.WindowLabel}) has reset ({bucket.RemainingPercent}% available).",
                 Forms.ToolTipIcon.Info);
         });
+        _monitorService.QuotaResetAlertTriggered += _resetAlertHandler;
 
         _monitorService.Start();
         if (!isIsolated)
@@ -517,15 +541,33 @@ public partial class App : Application
     {
         _ipcCts = new CancellationTokenSource();
         var token = _ipcCts.Token;
-        _ = Task.Run(() =>
+        var showEvent = _showFlyoutEvent;
+        if (showEvent is null)
         {
-            while (!token.IsCancellationRequested && _showFlyoutEvent is not null)
+            return;
+        }
+
+        _ipcTask = Task.Run(() =>
+        {
+            try
             {
-                var signaled = _showFlyoutEvent.WaitOne(TimeSpan.FromMilliseconds(500));
-                if (signaled && !token.IsCancellationRequested)
+                WaitHandle[] handles = [showEvent, token.WaitHandle];
+                while (!token.IsCancellationRequested)
                 {
-                    Dispatcher.BeginInvoke(() => _flyoutWindow?.ShowFlyout());
+                    var index = WaitHandle.WaitAny(handles);
+                    if (index == 0 && !token.IsCancellationRequested)
+                    {
+                        Dispatcher.BeginInvoke(() => _flyoutWindow?.ShowFlyout());
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
+            }
+            catch (ObjectDisposedException)
+            {
+                // Expected during shutdown
             }
         }, token);
     }
@@ -566,29 +608,103 @@ public partial class App : Application
 
         _updateCheckCts?.Cancel();
         _updateCheckCts?.Dispose();
+        _updateCheckCts = null;
 
-        _ipcCts?.Cancel();
-        _ipcCts?.Dispose();
+        if (_ipcCts is not null)
+        {
+            _ipcCts.Cancel();
+            try
+            {
+                _ipcTask?.Wait(TimeSpan.FromSeconds(1));
+            }
+            catch
+            {
+                // Best-effort wait during shutdown
+            }
+            _ipcCts.Dispose();
+            _ipcCts = null;
+        }
+        _ipcTask = null;
 
-        _activityWatcher?.Dispose();
+        if (_activityWatcher is not null)
+        {
+            if (_activityDetectedHandler is not null)
+            {
+                _activityWatcher.ActivityDetected -= _activityDetectedHandler;
+                _activityDetectedHandler = null;
+            }
+            _activityWatcher.Dispose();
+            _activityWatcher = null;
+        }
+
+        if (_monitorService is not null)
+        {
+            if (_stateChangedHandler is not null)
+            {
+                _monitorService.StateChanged -= _stateChangedHandler;
+                _stateChangedHandler = null;
+            }
+            if (_lowAlertHandler is not null)
+            {
+                _monitorService.LowQuotaAlertTriggered -= _lowAlertHandler;
+                _lowAlertHandler = null;
+            }
+            if (_criticalAlertHandler is not null)
+            {
+                _monitorService.CriticalQuotaAlertTriggered -= _criticalAlertHandler;
+                _criticalAlertHandler = null;
+            }
+            if (_resetAlertHandler is not null)
+            {
+                _monitorService.QuotaResetAlertTriggered -= _resetAlertHandler;
+                _resetAlertHandler = null;
+            }
+            _monitorService.Dispose();
+            _monitorService = null;
+        }
+
+        if (_flyoutWindow is not null)
+        {
+            _flyoutWindow.AllowClose = true;
+            try
+            {
+                _flyoutWindow.Close();
+            }
+            catch
+            {
+                // Ignore if already closed
+            }
+            _flyoutWindow = null;
+        }
+
         _taskbarWidgetWindow?.ShutdownWidget();
+        _taskbarWidgetWindow = null;
 
         if (_notifyIcon is not null)
         {
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
+            _notifyIcon = null;
         }
 
+        _trayContextMenu?.Dispose();
+        _trayContextMenu = null;
+
         _activeTrayIcon?.Dispose();
+        _activeTrayIcon = null;
+
         if (_themeManager is not null)
         {
             _themeManager.ThemeApplied -= OnThemeApplied;
+            _themeManager.Dispose();
+            _themeManager = null;
         }
 
-        _monitorService?.Dispose();
-        _themeManager?.Dispose();
         _showFlyoutEvent?.Dispose();
+        _showFlyoutEvent = null;
+
         _singleInstanceMutex?.Dispose();
+        _singleInstanceMutex = null;
 
         base.OnExit(e);
     }

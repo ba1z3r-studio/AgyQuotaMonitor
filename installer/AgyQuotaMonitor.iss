@@ -12,6 +12,7 @@
 AppId={{7C8B5D9E-4B12-4A9E-9A4F-1F2A8D6E3B10}
 AppName=Antigravity Quota Monitor
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
 AppPublisher=ba1z3r-studio
 AppPublisherURL=https://github.com/ba1z3r-studio/AgyQuotaMonitor
 AppSupportURL=https://github.com/ba1z3r-studio/AgyQuotaMonitor/issues
@@ -21,7 +22,8 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
-AppMutex=Local\AgyQuotaMonitor_SingleInstance
+CloseApplicationsFilter=AgyQuotaMonitor.exe
+RestartApplications=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=AgyQuotaMonitor-Setup-v{#MyAppVersion}
 SetupIconFile=..\src\AgyQuotaMonitor.App\Assets\app.ico
@@ -50,3 +52,22 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\AgyQuotaMonitor.exe"; Description: "Launch Antigravity Quota Monitor in background tray"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function InitializeUninstall(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM AgyQuotaMonitor.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AgyQuotaMonitor.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'AgyQuotaMonitor');
+  end;
+end;

@@ -48,7 +48,7 @@ public sealed class QuotaHistoryStore
                         _data.Buckets[bucket.Id] = points;
                     }
 
-                    var removed = points.RemoveAll(p => p.CapturedAtUtc < cutoff);
+                    var removed = points.RemoveAll(p => p is null || p.CapturedAtUtc < cutoff);
                     if (removed > 0)
                     {
                         changed = true;
@@ -70,6 +70,32 @@ public sealed class QuotaHistoryStore
                         changed = true;
                     }
                 }
+            }
+
+            // Sweep retention cutoff across all stored buckets and drop disappeared empty keys.
+            List<string>? emptyKeys = null;
+            foreach (var kvp in _data.Buckets)
+            {
+                var removed = kvp.Value.RemoveAll(p => p is null || p.CapturedAtUtc < cutoff);
+                if (removed > 0)
+                {
+                    changed = true;
+                }
+
+                if (kvp.Value.Count == 0)
+                {
+                    emptyKeys ??= [];
+                    emptyKeys.Add(kvp.Key);
+                }
+            }
+
+            if (emptyKeys is not null)
+            {
+                foreach (var key in emptyKeys)
+                {
+                    _data.Buckets.Remove(key);
+                }
+                changed = true;
             }
 
             if (changed)
@@ -120,9 +146,22 @@ public sealed class QuotaHistoryStore
                 return CreateEmpty();
             }
 
-            return new QuotaHistoryData(
-                CurrentSchemaVersion,
-                new Dictionary<string, List<QuotaHistoryPoint>>(loaded.Buckets, StringComparer.OrdinalIgnoreCase));
+            var sanitized = new Dictionary<string, List<QuotaHistoryPoint>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in loaded.Buckets)
+            {
+                if (string.IsNullOrWhiteSpace(kvp.Key) || kvp.Value is null)
+                {
+                    continue;
+                }
+
+                var points = kvp.Value.Where(p => p is not null).ToList();
+                if (points.Count > 0)
+                {
+                    sanitized[kvp.Key] = points;
+                }
+            }
+
+            return new QuotaHistoryData(CurrentSchemaVersion, sanitized);
         }
         catch
         {
@@ -135,11 +174,7 @@ public sealed class QuotaHistoryStore
         try
         {
             var json = JsonSerializer.Serialize(_data, JsonOptions);
-            var dir = Path.GetDirectoryName(_historyPath)!;
-            Directory.CreateDirectory(dir);
-            var tempPath = Path.Combine(dir, $"{Path.GetFileName(_historyPath)}.{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, _historyPath, overwrite: true);
+            AtomicFileWriter.WriteAllTextAtomic(_historyPath, json);
         }
         catch
         {

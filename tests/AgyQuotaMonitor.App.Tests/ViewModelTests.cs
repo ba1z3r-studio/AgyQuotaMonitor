@@ -34,11 +34,13 @@ public sealed class ViewModelTests : IDisposable
     [Fact]
     public async Task TaskbarWidgetViewModel_ReflectsRemainingUsedMissingWeeklyAndErrors()
     {
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var store = new SettingsStore(_tempDir);
         var runner = new FakeCliRunner();
         using var service = new QuotaMonitorService(
             runner,
             store,
+            clock: () => now,
             historyStore: new QuotaHistoryStore(_tempDir),
             statusExporter: new StatusJsonExporter(_tempDir));
 
@@ -59,7 +61,7 @@ public sealed class ViewModelTests : IDisposable
         Assert.Equal("Quota !", vm.ErrorShortText);
 
         // Valid snapshot without weekly bucket (Remaining mode)
-        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.70, includeWeekly: false), "");
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.70, includeWeekly: false, now), "");
         await service.RefreshNowAsync();
         vm.SyncFromService(service);
         Assert.False(vm.HasErrorWithoutData);
@@ -84,14 +86,16 @@ public sealed class ViewModelTests : IDisposable
     [Fact]
     public async Task FlyoutViewModel_SupportsTenMinuteIntervalAndReusesUnchangedGroups()
     {
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
         var store = new SettingsStore(_tempDir);
         var runner = new FakeCliRunner
         {
-            NextResult = AgyCliResult.Success(0, BuildJson(0.80, includeWeekly: true), "")
+            NextResult = AgyCliResult.Success(0, BuildJson(0.80, includeWeekly: true, now), "")
         };
         using var service = new QuotaMonitorService(
             runner,
             store,
+            clock: () => now,
             historyStore: new QuotaHistoryStore(_tempDir),
             statusExporter: new StatusJsonExporter(_tempDir));
         await service.RefreshNowAsync();
@@ -117,11 +121,13 @@ public sealed class ViewModelTests : IDisposable
         Assert.Contains("used", vm.Groups[0].Buckets[0].DisplayPercentText, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string BuildJson(double fiveHourFraction, bool includeWeekly)
+    private static string BuildJson(double fiveHourFraction, bool includeWeekly, DateTimeOffset nowUtc)
     {
+        var weeklyReset = nowUtc.AddDays(5).UtcDateTime.ToString("O");
+        var fiveHourReset = nowUtc.AddHours(4).UtcDateTime.ToString("O");
         var weeklyJson = includeWeekly
-            ? """
-              ,{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.90,"reset_time":"2026-12-20T00:00:00Z"}
+            ? $$"""
+              ,{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.90,"reset_time":"{{weeklyReset}}"}
               """
             : string.Empty;
 
@@ -140,7 +146,7 @@ public sealed class ViewModelTests : IDisposable
                           "name": "Five Hour Limit Remaining",
                           "window": "5h",
                           "remaining_fraction": {{fiveHourFraction.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
-                          "reset_time": "2026-12-13T15:00:00Z"
+                          "reset_time": "{{fiveHourReset}}"
                         }{{weeklyJson}}
                       ]
                     }

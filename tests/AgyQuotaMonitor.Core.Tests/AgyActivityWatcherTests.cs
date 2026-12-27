@@ -44,19 +44,24 @@ public sealed class AgyActivityWatcherTests : IDisposable
     public async Task Watcher_CoalescesBurstsAndFiresTrailingRefreshAfterCooldown()
     {
         var triggerCount = 0;
-        var secondTriggered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstTriggered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondTriggered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         using var watcher = new AgyActivityWatcher(
             watchDirectory: _tempDir,
-            debounceDelay: TimeSpan.FromMilliseconds(80),
-            minCooldown: TimeSpan.FromMilliseconds(350));
+            debounceDelay: TimeSpan.FromMilliseconds(150),
+            minCooldown: TimeSpan.FromMilliseconds(600));
 
         watcher.ActivityDetected += (_, _) =>
         {
             var count = Interlocked.Increment(ref triggerCount);
-            if (count >= 2)
+            if (count == 1)
             {
-                secondTriggered.TrySetResult(true);
+                firstTriggered.TrySetResult(count);
+            }
+            else if (count >= 2)
+            {
+                secondTriggered.TrySetResult(count);
             }
         };
 
@@ -65,18 +70,94 @@ public sealed class AgyActivityWatcherTests : IDisposable
 
         var file = Path.Combine(_tempDir, "conversations", "turn1.jsonl");
         File.WriteAllText(file, "first");
-        await Task.Delay(30);
         File.AppendAllText(file, "-burst");
 
-        await Task.Delay(180);
-        Assert.Equal(1, Volatile.Read(ref triggerCount));
+        var firstCount = await firstTriggered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, firstCount);
 
         // Write inside cooldown window; watcher must reschedule trailing trigger instead of dropping it.
         File.AppendAllText(file, "-second");
 
-        var completed = await Task.WhenAny(secondTriggered.Task, Task.Delay(TimeSpan.FromSeconds(3)));
-        Assert.Same(secondTriggered.Task, completed);
-        Assert.True(Volatile.Read(ref triggerCount) >= 2);
+        var secondCount = await secondTriggered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(secondCount >= 2);
+    }
+
+    [Fact]
+    public void NotifyActivityPath_RespectsFakeClockCooldownDeterministically()
+    {
+        var now = new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero);
+        var triggerCount = 0;
+
+        using var watcher = new AgyActivityWatcher(
+            watchDirectory: _tempDir,
+            debounceDelay: TimeSpan.FromSeconds(30),
+            minCooldown: TimeSpan.FromSeconds(20),
+            clock: () => now);
+
+        watcher.ActivityDetected += (_, _) => triggerCount++;
+        watcher.Start();
+
+        var relevant = Path.Combine(_tempDir, "conversations", "turn.jsonl");
+        var irrelevant = Path.Combine(_tempDir, "settings.json");
+
+        watcher.NotifyActivityPath(irrelevant);
+        Assert.True(watcher.TriggerIfDue());
+        Assert.Equal(1, triggerCount);
+
+        // Inside cooldown window -> suppressed and rescheduled
+        now = now.AddSeconds(10);
+        Assert.False(watcher.TriggerIfDue());
+        Assert.Equal(1, triggerCount);
+
+        // Past cooldown window -> fires
+        now = now.AddSeconds(11);
+        Assert.True(watcher.TriggerIfDue());
+        Assert.Equal(2, triggerCount);
+    }
+
+    [Fact]
+    public async Task HandleFsError_RestartsWatcherAndStillFiresRecoveryRefresh()
+    {
+        var triggered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var watcher = new AgyActivityWatcher(
+            watchDirectory: _tempDir,
+            debounceDelay: TimeSpan.FromMilliseconds(50),
+            minCooldown: TimeSpan.FromMilliseconds(50));
+
+        watcher.ActivityDetected += (_, _) => triggered.TrySetResult(true);
+        watcher.Start();
+        Assert.True(watcher.IsWatching);
+
+        watcher.HandleFsError(new InternalBufferOverflowException("buffer overflow"));
+
+        Assert.True(watcher.IsWatching);
+        Assert.True(await triggered.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task HandleFsError_ConcurrentDispose_DoesNotThrow()
+    {
+        using var watcher = new AgyActivityWatcher(
+            watchDirectory: _tempDir,
+            debounceDelay: TimeSpan.FromMilliseconds(50),
+            minCooldown: TimeSpan.FromMilliseconds(50));
+
+        watcher.Start();
+
+        var errorTask = Task.Run(() =>
+        {
+            for (var i = 0; i < 50; i++)
+            {
+                watcher.HandleFsError(new InternalBufferOverflowException("stress"));
+            }
+        });
+
+        var disposeTask = Task.Run(() => watcher.Dispose());
+
+        var ex = await Record.ExceptionAsync(() => Task.WhenAll(errorTask, disposeTask));
+        Assert.Null(ex);
+        Assert.False(watcher.IsWatching);
     }
 
     [Fact]

@@ -14,6 +14,7 @@ public sealed class QuotaMonitorService : IDisposable
     private readonly StatusJsonExporter _statusExporter;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Func<bool> _isOnBattery;
+    private readonly Action<string, Exception>? _onError;
     private readonly string _appVersion;
 
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
@@ -30,7 +31,6 @@ public sealed class QuotaMonitorService : IDisposable
     private bool _isRefreshing;
     private TimeSpan? _activePollDelay;
     private CancellationTokenSource? _loopCts;
-    private Task? _loopTask;
     private Timer? _resetBoundaryTimer;
     private TimeSpan _adaptiveWait;
     private int _disposed;
@@ -42,7 +42,8 @@ public sealed class QuotaMonitorService : IDisposable
         QuotaHistoryStore? historyStore = null,
         StatusJsonExporter? statusExporter = null,
         Func<bool>? isOnBattery = null,
-        string? appVersion = null)
+        string? appVersion = null,
+        Action<string, Exception>? onError = null)
     {
         _cliRunner = cliRunner;
         _settingsStore = settingsStore;
@@ -50,6 +51,7 @@ public sealed class QuotaMonitorService : IDisposable
         HistoryStore = historyStore ?? new QuotaHistoryStore();
         _statusExporter = statusExporter ?? new StatusJsonExporter();
         _isOnBattery = isOnBattery ?? (() => false);
+        _onError = onError;
         _appVersion = string.IsNullOrWhiteSpace(appVersion)
             ? typeof(QuotaMonitorService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0"
             : appVersion;
@@ -109,6 +111,8 @@ public sealed class QuotaMonitorService : IDisposable
     {
         ThrowIfDisposed();
         var normalized = updated.Normalize();
+        _settingsStore.SaveSettings(normalized);
+
         bool intervalChanged;
         QuotaSnapshot? snapshot;
         string? lastError;
@@ -124,8 +128,6 @@ public sealed class QuotaMonitorService : IDisposable
             snapshot = _currentSnapshot;
             lastError = _lastError;
         }
-
-        _settingsStore.SaveSettings(normalized);
 
         if (intervalChanged)
         {
@@ -303,8 +305,6 @@ public sealed class QuotaMonitorService : IDisposable
                     _isRefreshing = false;
                 }
 
-                RaiseStateChanged();
-
                 if (lockTaken)
                 {
                     try
@@ -316,21 +316,23 @@ public sealed class QuotaMonitorService : IDisposable
                         // Service was disposed concurrently
                     }
                 }
+
+                RaiseStateChanged();
             }
 
             if (!IsDisposed)
             {
                 foreach (var (group, bucket) in criticalAlerts)
                 {
-                    CriticalQuotaAlertTriggered?.Invoke(group, bucket);
+                    RaiseAlertSafe(CriticalQuotaAlertTriggered, group, bucket);
                 }
                 foreach (var (group, bucket) in lowAlerts)
                 {
-                    LowQuotaAlertTriggered?.Invoke(group, bucket);
+                    RaiseAlertSafe(LowQuotaAlertTriggered, group, bucket);
                 }
                 foreach (var (group, bucket) in resetAlerts)
                 {
-                    QuotaResetAlertTriggered?.Invoke(group, bucket);
+                    RaiseAlertSafe(QuotaResetAlertTriggered, group, bucket);
                 }
             }
         }
@@ -362,9 +364,35 @@ public sealed class QuotaMonitorService : IDisposable
 
     private void RaiseStateChanged()
     {
-        if (!IsDisposed)
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        try
         {
             StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _onError?.Invoke("QuotaMonitorService.StateChanged", ex);
+        }
+    }
+
+    private void RaiseAlertSafe(Action<QuotaGroup, QuotaBucket>? handler, QuotaGroup group, QuotaBucket bucket)
+    {
+        if (handler is null || IsDisposed)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(group, bucket);
+        }
+        catch (Exception ex)
+        {
+            _onError?.Invoke("QuotaMonitorService.Alert", ex);
         }
     }
 
@@ -521,15 +549,15 @@ public sealed class QuotaMonitorService : IDisposable
                     ? adaptiveWait
                     : TimeSpan.FromMinutes(pollMinutes);
             }
-            _loopTask = Task.Run(() => RunPollingLoopAsync(cts.Token), cts.Token);
+            _ = Task.Run(() => RunPollingLoopAsync(cts.Token), cts.Token);
         }
     }
 
     private async Task RunPollingLoopAsync(CancellationToken ct)
     {
-        try
+        while (!ct.IsCancellationRequested && !IsDisposed)
         {
-            while (!ct.IsCancellationRequested && !IsDisposed)
+            try
             {
                 TimeSpan delay;
                 lock (_stateLock)
@@ -548,14 +576,28 @@ public sealed class QuotaMonitorService : IDisposable
 
                 await RefreshNowAsync(ct).ConfigureAwait(false);
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected on settings change or shutdown
-        }
-        catch (ObjectDisposedException)
-        {
-            // Expected during shutdown
+            catch (OperationCanceledException)
+            {
+                // Expected on settings change or shutdown
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                // Expected during shutdown
+                break;
+            }
+            catch (Exception ex)
+            {
+                _onError?.Invoke("QuotaMonitorService.PollingLoop", ex);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
         }
     }
 

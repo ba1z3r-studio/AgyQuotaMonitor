@@ -63,20 +63,20 @@ public static class TaskbarWidgetPlacement
         var minLeft = tb.Left + gap;
         var maxRight = tb.Right - gap;
 
-        var hasValidTray = !input.TrayNotifyRect.IsEmpty &&
-                           input.TrayNotifyRect.Left > tb.Left + input.WidgetWidthPx + gap &&
-                           input.TrayNotifyRect.Left <= tb.Right;
+        var hasTrayRect = !input.TrayNotifyRect.IsEmpty && input.TrayNotifyRect.Left <= tb.Right;
+        if (hasTrayRect && input.TrayNotifyRect.Left - gap < minLeft + input.WidgetWidthPx)
+        {
+            return new TaskbarPlacementResult(false, 0, 0, 0, 0);
+        }
 
         int leftPx;
         if (input.Position == TaskbarWidgetPosition.Left)
         {
-            var rightLimit = hasValidTray ? Math.Min(maxRight, input.TrayNotifyRect.Left - gap) : maxRight;
-            var maxLeft = Math.Max(minLeft, rightLimit - input.WidgetWidthPx);
-            leftPx = Math.Clamp(minLeft, minLeft, maxLeft);
+            leftPx = minLeft;
         }
         else
         {
-            var rightAnchor = hasValidTray ? input.TrayNotifyRect.Left - gap : maxRight;
+            var rightAnchor = hasTrayRect ? input.TrayNotifyRect.Left - gap : maxRight;
             var maxLeft = Math.Max(minLeft, rightAnchor - input.WidgetWidthPx);
             leftPx = Math.Clamp(rightAnchor - input.WidgetWidthPx, minLeft, maxLeft);
         }

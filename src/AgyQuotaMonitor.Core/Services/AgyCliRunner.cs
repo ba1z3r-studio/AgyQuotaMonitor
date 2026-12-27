@@ -14,9 +14,22 @@ public sealed class AgyCliRunner : IAgyCliRunner
             return false;
         }
 
+        var trimmed = customExecutablePath.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            !Path.IsPathFullyQualified(trimmed))
+        {
+            return false;
+        }
+
         try
         {
-            var fullPath = Path.GetFullPath(customExecutablePath.Trim());
+            var fullPath = Path.GetFullPath(trimmed);
+            if (Uri.TryCreate(fullPath, UriKind.Absolute, out var uri) && uri.IsUnc)
+            {
+                return false;
+            }
+
             if (!string.Equals(Path.GetFileName(fullPath), "agy.exe", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
@@ -59,7 +72,13 @@ public sealed class AgyCliRunner : IAgyCliRunner
             {
                 try
                 {
-                    var candidate = Path.Combine(dir.Trim(), "agy.exe");
+                    var cleaned = dir.Trim().Trim('"').Trim();
+                    if (string.IsNullOrWhiteSpace(cleaned) || !Path.IsPathFullyQualified(cleaned))
+                    {
+                        continue;
+                    }
+
+                    var candidate = Path.Combine(cleaned, "agy.exe");
                     if (File.Exists(candidate))
                     {
                         return candidate;

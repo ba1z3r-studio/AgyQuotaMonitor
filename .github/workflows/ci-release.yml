@@ -9,8 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Existing release tag to build and draft (e.g. v1.3.2)"
         required: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -21,6 +25,52 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Verify version parity across build, manifest, app, and installer
+        shell: pwsh
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          [xml]$props = Get-Content "Directory.Build.props"
+          $propsVer = $props.Project.PropertyGroup.Version.Trim()
+          if ($propsVer -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid Directory.Build.props Version: '$propsVer'"
+          }
+
+          [xml]$manifest = Get-Content "src/AgyQuotaMonitor.App/app.manifest"
+          $manifestVer = $manifest.assembly.assemblyIdentity.version.Trim()
+          if ($manifestVer -ne "$propsVer.0") {
+            throw "app.manifest version '$manifestVer' != '$propsVer.0'"
+          }
+
+          $appVerText = Get-Content "src/AgyQuotaMonitor.App/AppVersionInfo.cs" -Raw
+          if ($appVerText -notmatch 'FallbackVersion\s*=\s*new\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)') {
+            throw "Could not parse FallbackVersion in AppVersionInfo.cs"
+          }
+          $fallbackVer = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+          if ($fallbackVer -ne $propsVer) {
+            throw "AppVersionInfo.FallbackVersion '$fallbackVer' != '$propsVer'"
+          }
+
+          $issText = Get-Content "installer/AgyQuotaMonitor.iss" -Raw
+          if ($issText -notmatch '#define\s+MyAppVersion\s+"([^"]+)"') {
+            throw "Could not parse MyAppVersion in installer/AgyQuotaMonitor.iss"
+          }
+          $issVer = $Matches[1].Trim()
+          if ($issVer -ne $propsVer) {
+            throw "AgyQuotaMonitor.iss MyAppVersion '$issVer' != '$propsVer'"
+          }
+
+          if ($env:GITHUB_REF.StartsWith("refs/tags/v")) {
+            $tagCore = $env:GITHUB_REF_NAME.TrimStart('v') -replace '-.*$', ''
+            if ($tagCore -ne $propsVer) {
+              throw "Git tag '$env:GITHUB_REF_NAME' base version '$tagCore' != Directory.Build.props '$propsVer'"
+            }
+          }
+
+          Write-Host "Version parity verified: $propsVer"
+
       - name: Setup .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
@@ -30,10 +80,31 @@ jobs:
         run: dotnet restore AgyQuotaMonitor.slnx
 
       - name: Build
-        run: dotnet build AgyQuotaMonitor.slnx -c Release --no-restore
+        run: dotnet build AgyQuotaMonitor.slnx -c Release --no-restore -warnaserror
 
       - name: Test
         run: dotnet test AgyQuotaMonitor.slnx -c Release --no-build --verbosity normal
+
+      - name: Publish and installer dry-run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          [xml]$props = Get-Content "Directory.Build.props"
+          $ver = $props.Project.PropertyGroup.Version.Trim()
+          dotnet publish src/AgyQuotaMonitor.App/AgyQuotaMonitor.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:Version=$ver `
+            -p:DebugType=none -p:DebugSymbols=false -p:Deterministic=true `
+            -o release/_dryrun_bin
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+
+          Copy-Item README.md, LICENSE release/_dryrun_bin/
+          iscc "/DMyAppVersion=$ver" "/DPublishDir=..\release\_dryrun_bin" "/DOutputDir=..\release\_dryrun_out" installer/AgyQuotaMonitor.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with exit code $LASTEXITCODE" }
+
+          Remove-Item -Recurse -Force release/_dryrun_bin, release/_dryrun_out -ErrorAction SilentlyContinue
 
   release:
     needs: build-and-test
@@ -44,71 +115,111 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Resolve and validate release tag
+        id: resolve_ref
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = if ($env:EVENT_NAME -eq "workflow_dispatch") { $env:INPUT_TAG.Trim() } else { $env:REF_NAME.Trim() }
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$tag'. Expected vX.Y.Z or vX.Y.Z-prerelease."
+          }
+          $ver = $Matches[1]
+          $isPrerelease = [bool]$Matches[2]
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Check if release already exists
-        id: check_release
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.resolve_ref.outputs.tag }}
+
+      - name: Reject overwriting an already published release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.resolve_ref.outputs.tag }}
+          RELEASE_VER: ${{ steps.resolve_ref.outputs.ver }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          $ver = $tag.TrimStart("v")
-          "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          $exists = $false
-          gh release view $tag 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { $exists = $true }
-          "exists=$exists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $ErrorActionPreference = "Stop"
+          [xml]$props = Get-Content "Directory.Build.props"
+          $propsVer = $props.Project.PropertyGroup.Version.Trim()
+          if ($propsVer -ne $env:RELEASE_VER) {
+            throw "Tag '$env:RELEASE_TAG' base version '$env:RELEASE_VER' does not match Directory.Build.props '$propsVer'"
+          }
+
+          $json = gh release view $env:RELEASE_TAG --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($json)) {
+            $rel = $json | ConvertFrom-Json
+            if (-not $rel.isDraft) {
+              throw "Release '$env:RELEASE_TAG' is already published. Bump version and push a new tag instead."
+            }
+            Write-Host "Draft release '$env:RELEASE_TAG' exists; will refresh assets and attestations."
+          }
 
       - name: Setup .NET 10
-        if: steps.check_release.outputs.exists != 'true'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: "10.0.x"
 
       - name: Publish self-contained win-x64
-        if: steps.check_release.outputs.exists != 'true'
+        shell: pwsh
+        env:
+          RELEASE_VER: ${{ steps.resolve_ref.outputs.ver }}
         run: |
+          $ErrorActionPreference = "Stop"
           dotnet publish src/AgyQuotaMonitor.App/AgyQuotaMonitor.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:Version=${{ steps.check_release.outputs.ver }} `
+            -p:Version=$env:RELEASE_VER `
             -p:DebugType=none -p:DebugSymbols=false -p:Deterministic=true `
             -o release/_stage_bin
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
-      - name: Package portable ZIP, Setup EXE, and SHA256SUMS
-        if: steps.check_release.outputs.exists != 'true'
+      - name: Package portable ZIP, Setup EXE, and BOM-less SHA256SUMS
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.resolve_ref.outputs.tag }}
+          RELEASE_VER: ${{ steps.resolve_ref.outputs.ver }}
         run: |
+          $ErrorActionPreference = "Stop"
           Copy-Item README.md, LICENSE release/_stage_bin/
-          $tag = "${{ steps.check_release.outputs.tag }}"
-          $ver = "${{ steps.check_release.outputs.ver }}"
-          $zipName = "AgyQuotaMonitor-$tag-win-x64.zip"
+          $zipName = "AgyQuotaMonitor-$env:RELEASE_TAG-win-x64.zip"
+          $setupName = "AgyQuotaMonitor-Setup-v$env:RELEASE_VER.exe"
           Compress-Archive -Path release/_stage_bin/* -DestinationPath "release/$zipName" -Force
-          iscc "/DMyAppVersion=$ver" "/DPublishDir=..\release\_stage_bin" "/DOutputDir=..\release" installer/AgyQuotaMonitor.iss
-          $setupName = "AgyQuotaMonitor-Setup-v$ver.exe"
+          iscc "/DMyAppVersion=$env:RELEASE_VER" "/DPublishDir=..\release\_stage_bin" "/DOutputDir=..\release" installer/AgyQuotaMonitor.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path "release/$setupName")) { throw "Expected installer missing: release/$setupName" }
+          if (-not (Test-Path "release/$zipName")) { throw "Expected ZIP missing: release/$zipName" }
           $h1 = (Get-FileHash "release/$setupName" -Algorithm SHA256).Hash
           $h2 = (Get-FileHash "release/$zipName" -Algorithm SHA256).Hash
-          @("$h1  $setupName", "$h2  $zipName") | Out-File -FilePath release/SHA256SUMS.txt -Encoding utf8
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllLines(
+            (Join-Path (Get-Location) "release/SHA256SUMS.txt"),
+            [string[]]@("$h1  $setupName", "$h2  $zipName"),
+            $utf8NoBom)
 
       - name: Attest build provenance
-        if: steps.check_release.outputs.exists != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
-            release/AgyQuotaMonitor-Setup-v*.exe
-            release/AgyQuotaMonitor-*-win-x64.zip
+            release/AgyQuotaMonitor-Setup-v${{ steps.resolve_ref.outputs.ver }}.exe
+            release/AgyQuotaMonitor-${{ steps.resolve_ref.outputs.tag }}-win-x64.zip
             release/SHA256SUMS.txt
 
-      - name: Create GitHub Release
-        if: steps.check_release.outputs.exists != 'true'
+      - name: Create or update Draft GitHub Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
-          tag_name: ${{ steps.check_release.outputs.tag }}
+          tag_name: ${{ steps.resolve_ref.outputs.tag }}
+          draft: true
+          prerelease: ${{ steps.resolve_ref.outputs.is_prerelease == 'true' }}
           files: |
-            release/AgyQuotaMonitor-Setup-v*.exe
-            release/AgyQuotaMonitor-*-win-x64.zip
+            release/AgyQuotaMonitor-Setup-v${{ steps.resolve_ref.outputs.ver }}.exe
+            release/AgyQuotaMonitor-${{ steps.resolve_ref.outputs.tag }}-win-x64.zip
             release/SHA256SUMS.txt
           generate_release_notes: true

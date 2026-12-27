@@ -46,6 +46,11 @@ public static class QuotaFormatter
         }
 
         var mins = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
+        if (mins >= 60)
+        {
+            var timeStr = localReset.ToString("h:mm tt", CultureInfo.InvariantCulture);
+            return $"Resets in 1h 0m ({timeStr})";
+        }
         var shortTimeStr = localReset.ToString("h:mm tt", CultureInfo.InvariantCulture);
         return $"Resets in {mins}m ({shortTimeStr})";
     }
@@ -53,7 +58,7 @@ public static class QuotaFormatter
     public static string FormatRelativeAge(DateTimeOffset capturedAtUtc, DateTimeOffset nowUtc)
     {
         var elapsed = nowUtc - capturedAtUtc;
-        if (elapsed.TotalSeconds < 45)
+        if (elapsed.TotalSeconds < 60)
         {
             return "Just now";
         }
@@ -96,7 +101,8 @@ public static class QuotaFormatter
             return $"~{(int)duration.TotalHours}h {duration.Minutes}m";
         }
 
-        return $"~{Math.Max(1, (int)Math.Ceiling(duration.TotalMinutes))}m";
+        var mins = Math.Max(1, (int)Math.Ceiling(duration.TotalMinutes));
+        return mins >= 60 ? "~1h 0m" : $"~{mins}m";
     }
 
     public static string FormatTrayTooltip(

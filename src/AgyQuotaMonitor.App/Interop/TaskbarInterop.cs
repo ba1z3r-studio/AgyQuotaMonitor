@@ -26,6 +26,7 @@ internal static class TaskbarInterop
     private const uint SWP_NOSENDCHANGING = 0x0400;
 
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    private const int MDT_EFFECTIVE_DPI = 0;
     private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
 
@@ -51,6 +52,13 @@ internal static class TaskbarInterop
         public int Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private struct MONITORINFO
     {
@@ -74,6 +82,12 @@ internal static class TaskbarInterop
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
@@ -240,6 +254,30 @@ internal static class TaskbarInterop
             monitorPixelRect,
             dpiScale,
             isFullscreen);
+    }
+
+    public static double GetDpiScaleForPoint(int x, int y, double fallbackScale = 1.0)
+    {
+        try
+        {
+            var hMonitor = MonitorFromPoint(new POINT { X = x, Y = y }, MONITOR_DEFAULTTONEAREST);
+            if (hMonitor != IntPtr.Zero &&
+                GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out var dpiX, out _) == 0 &&
+                dpiX >= 96)
+            {
+                return dpiX / 96.0;
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Fallback for older OS builds without shcore.dll
+        }
+        catch (DllNotFoundException)
+        {
+            // Fallback if shcore.dll unavailable
+        }
+
+        return fallbackScale > 0 ? fallbackScale : 1.0;
     }
 
     private static bool DetectFullscreenApp(PixelRect monitorRect)

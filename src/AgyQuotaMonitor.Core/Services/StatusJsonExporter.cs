@@ -82,11 +82,7 @@ public sealed class StatusJsonExporter
             var json = JsonSerializer.Serialize(payload, JsonOptions);
             lock (_writeLock)
             {
-                var dir = Path.GetDirectoryName(_statusPath)!;
-                Directory.CreateDirectory(dir);
-                var tempPath = Path.Combine(dir, $"{Path.GetFileName(_statusPath)}.{Guid.NewGuid():N}.tmp");
-                File.WriteAllText(tempPath, json);
-                File.Move(tempPath, _statusPath, overwrite: true);
+                AtomicFileWriter.WriteAllTextAtomic(_statusPath, json);
             }
         }
         catch

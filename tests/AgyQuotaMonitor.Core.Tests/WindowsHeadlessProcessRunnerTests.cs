@@ -85,7 +85,10 @@ public sealed class WindowsHeadlessProcessRunnerTests : IDisposable
         var pidFile = Path.Combine(_tempDir, "child.pid");
         var powershellPath = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var cmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        var script = $"$c = Start-Process -FilePath '{cmdPath}' -ArgumentList '/c','ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; $tmp = '{pidFile}.tmp'; Set-Content -Path $tmp -Value $c.Id; Move-Item -Path $tmp -Destination '{pidFile}' -Force; Start-Sleep 30";
+        var escapedCmd = EscapePsSingleQuoted(cmdPath);
+        var escapedPid = EscapePsSingleQuoted(pidFile);
+        var escapedTmp = EscapePsSingleQuoted(pidFile + ".tmp");
+        var script = $"$c = Start-Process -FilePath '{escapedCmd}' -ArgumentList '/c','ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; Set-Content -Path '{escapedTmp}' -Value $c.Id; Move-Item -Path '{escapedTmp}' -Destination '{escapedPid}' -Force; Start-Sleep 30";
 
         using var cts = new CancellationTokenSource();
         var runTask = WindowsHeadlessProcessRunner.TryRunAsync(
@@ -95,18 +98,7 @@ public sealed class WindowsHeadlessProcessRunnerTests : IDisposable
             TimeSpan.FromSeconds(20),
             cts.Token);
 
-        var childPid = 0;
-        var waitDeadline = DateTime.UtcNow.AddSeconds(15);
-        while (DateTime.UtcNow < waitDeadline && !runTask.IsCompleted)
-        {
-            if (File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), out childPid) && childPid > 0)
-            {
-                break;
-            }
-
-            await Task.Delay(50);
-        }
-
+        var childPid = await WaitForPidFileAsync(pidFile, runTask, TimeSpan.FromSeconds(15));
         Assert.True(childPid > 0, "Expected child PID file to be written before cancellation.");
 
         cts.Cancel();
@@ -115,42 +107,7 @@ public sealed class WindowsHeadlessProcessRunnerTests : IDisposable
         Assert.NotNull(result);
         Assert.False(result.IsSuccess);
 
-        var childExited = false;
-        var deadline = DateTime.UtcNow.AddSeconds(3);
-
-        while (DateTime.UtcNow < deadline)
-        {
-            try
-            {
-                using var child = Process.GetProcessById(childPid);
-                if (child.HasExited)
-                {
-                    childExited = true;
-                    break;
-                }
-            }
-            catch (ArgumentException)
-            {
-                childExited = true;
-                break;
-            }
-
-            await Task.Delay(50);
-        }
-
-        if (!childExited)
-        {
-            try
-            {
-                using var orphan = Process.GetProcessById(childPid);
-                orphan.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Ignore if exited in the meantime
-            }
-        }
-
+        var childExited = await WaitForProcessExitOrKillAsync(childPid, TimeSpan.FromSeconds(3));
         Assert.True(childExited, $"Child process {childPid} was not terminated by the Job Object.");
     }
 
@@ -162,18 +119,32 @@ public sealed class WindowsHeadlessProcessRunnerTests : IDisposable
             return;
         }
 
+        var pidFile = Path.Combine(_tempDir, "timeout-child.pid");
+        var powershellPath = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var cmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var escapedCmd = EscapePsSingleQuoted(cmdPath);
+        var escapedPid = EscapePsSingleQuoted(pidFile);
+        var escapedTmp = EscapePsSingleQuoted(pidFile + ".tmp");
+        var script = $"$c = Start-Process -FilePath '{escapedCmd}' -ArgumentList '/c','ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; Set-Content -Path '{escapedTmp}' -Value $c.Id; Move-Item -Path '{escapedTmp}' -Destination '{escapedPid}' -Force; Start-Sleep 30";
+
+        // Warm timeout budget slightly so PowerShell writes its PID before the timeout fires.
         var result = await WindowsHeadlessProcessRunner.TryRunAsync(
-            cmdPath,
-            "/c \"ping -n 15 127.0.0.1 >nul\"",
+            powershellPath,
+            $"-NoProfile -NonInteractive -Command \"{script}\"",
             _tempDir,
-            TimeSpan.FromMilliseconds(500),
+            TimeSpan.FromSeconds(3),
             CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.False(result.IsSuccess);
         Assert.NotNull(result.ErrorMessage);
         Assert.Contains("timed out", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        if (File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), out var childPid) && childPid > 0)
+        {
+            var childExited = await WaitForProcessExitOrKillAsync(childPid, TimeSpan.FromSeconds(3));
+            Assert.True(childExited, $"Timed-out child process {childPid} was not terminated.");
+        }
     }
 
     [Fact]
@@ -184,19 +155,83 @@ public sealed class WindowsHeadlessProcessRunnerTests : IDisposable
             return;
         }
 
+        var readyFile = Path.Combine(_tempDir, "cancel.ready");
         var cmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+        using var cts = new CancellationTokenSource();
 
-        var result = await WindowsHeadlessProcessRunner.TryRunAsync(
+        var runTask = WindowsHeadlessProcessRunner.TryRunAsync(
             cmdPath,
-            "/c \"ping -n 15 127.0.0.1 >nul\"",
+            $"/c \"echo ready > \"{readyFile}\" & ping -n 15 127.0.0.1 >nul\"",
             _tempDir,
             TimeSpan.FromSeconds(15),
             cts.Token);
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline && !runTask.IsCompleted && !File.Exists(readyFile))
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.True(File.Exists(readyFile), "Expected child process to start and signal readiness before cancellation.");
+
+        cts.Cancel();
+        var result = await runTask;
 
         Assert.NotNull(result);
         Assert.False(result.IsSuccess);
         Assert.NotNull(result.ErrorMessage);
         Assert.Contains("cancelled", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string EscapePsSingleQuoted(string value) => value.Replace("'", "''");
+
+    private static async Task<int> WaitForPidFileAsync(string pidFile, Task runTask, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline && !runTask.IsCompleted)
+        {
+            if (File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), out var pid) && pid > 0)
+            {
+                return pid;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return 0;
+    }
+
+    private static async Task<bool> WaitForProcessExitOrKillAsync(int pid, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                using var child = Process.GetProcessById(pid);
+                if (child.HasExited)
+                {
+                    return true;
+                }
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        try
+        {
+            using var orphan = Process.GetProcessById(pid);
+            orphan.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // Ignore if exited in the meantime
+        }
+
+        return false;
     }
 }

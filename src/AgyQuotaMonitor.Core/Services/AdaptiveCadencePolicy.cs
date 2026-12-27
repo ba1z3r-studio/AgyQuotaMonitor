@@ -43,14 +43,30 @@ public static class AdaptiveCadencePolicy
 
     internal static bool HasQuotaMoved(QuotaSnapshot previous, QuotaSnapshot current)
     {
-        var prevBuckets = previous.Groups
-            .SelectMany(g => g.Buckets)
-            .ToDictionary(b => b.Id, StringComparer.OrdinalIgnoreCase);
+        var prevBuckets = new Dictionary<string, QuotaBucket>(StringComparer.OrdinalIgnoreCase);
+        foreach (var bucket in previous.Groups.SelectMany(g => g.Buckets))
+        {
+            if (string.IsNullOrWhiteSpace(bucket.Id))
+            {
+                continue;
+            }
+
+            if (!prevBuckets.TryGetValue(bucket.Id, out var existing) ||
+                bucket.RemainingPercent < existing.RemainingPercent)
+            {
+                prevBuckets[bucket.Id] = bucket;
+            }
+        }
 
         foreach (var group in current.Groups)
         {
             foreach (var nowBucket in group.Buckets)
             {
+                if (string.IsNullOrWhiteSpace(nowBucket.Id))
+                {
+                    continue;
+                }
+
                 if (!prevBuckets.TryGetValue(nowBucket.Id, out var prevBucket))
                 {
                     continue;

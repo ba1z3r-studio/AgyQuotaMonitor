@@ -57,6 +57,8 @@ internal partial class QuotaFlyoutWindow : Window
         _themeManager.ThemeApplied += OnThemeApplied;
     }
 
+    public bool AllowClose { get; set; }
+
     public DateTimeOffset LastDeactivatedUtc { get; private set; } = DateTimeOffset.MinValue;
 
     public void ShowFlyout(Rect? anchorDipRect = null)
@@ -96,34 +98,29 @@ internal partial class QuotaFlyoutWindow : Window
         var env = TaskbarInterop.CaptureLayout();
         if (env.TaskbarAvailable && !env.MonitorRect.IsEmpty)
         {
-            var dpiScale = env.DpiScale > 0 ? env.DpiScale : 1.0;
-            var source = PresentationSource.FromVisual(this);
-            if (source?.CompositionTarget is not null)
-            {
-                var scaleX = source.CompositionTarget.TransformToDevice.M11;
-                if (scaleX > 0)
-                {
-                    dpiScale = scaleX;
-                }
-            }
-
+            var anchorDpi = env.DpiScale > 0 ? env.DpiScale : 1.0;
             var monRect = env.MonitorRect;
             var tbRect = env.TaskbarRect;
             var centerPt = _anchorDipRect.HasValue
                 ? new System.Drawing.Point(
-                    (int)Math.Round((_anchorDipRect.Value.Left + (_anchorDipRect.Value.Width / 2.0)) * dpiScale),
-                    (int)Math.Round((_anchorDipRect.Value.Top + (_anchorDipRect.Value.Height / 2.0)) * dpiScale))
+                    (int)Math.Round((_anchorDipRect.Value.Left + (_anchorDipRect.Value.Width / 2.0)) * anchorDpi),
+                    (int)Math.Round((_anchorDipRect.Value.Top + (_anchorDipRect.Value.Height / 2.0)) * anchorDpi))
                 : new System.Drawing.Point(
                     monRect.Left + (monRect.Width / 2),
                     monRect.Top + (monRect.Height / 2));
 
             var screen = System.Windows.Forms.Screen.FromPoint(centerPt);
             var wa = screen.WorkingArea;
+            var targetDpi = TaskbarInterop.GetDpiScaleForPoint(
+                wa.Left + (wa.Width / 2),
+                wa.Top + (wa.Height / 2),
+                anchorDpi);
+
             workArea = new Rect(
-                wa.Left / dpiScale,
-                wa.Top / dpiScale,
-                wa.Width / dpiScale,
-                wa.Height / dpiScale);
+                wa.Left / targetDpi,
+                wa.Top / targetDpi,
+                wa.Width / targetDpi,
+                wa.Height / targetDpi);
 
             isTopTaskbar = tbRect.Top <= monRect.Top + 4 && tbRect.Bottom < monRect.Top + (monRect.Height / 2);
         }
@@ -171,6 +168,18 @@ internal partial class QuotaFlyoutWindow : Window
     private void OnThemeApplied(object? sender, bool isDark)
     {
         DwmWindowHelper.ApplyWindowChrome(this, isDark);
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!AllowClose)
+        {
+            e.Cancel = true;
+            HideFlyout();
+            return;
+        }
+
+        base.OnClosing(e);
     }
 
     protected override void OnClosed(EventArgs e)
