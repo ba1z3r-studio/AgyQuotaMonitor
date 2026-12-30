@@ -41,6 +41,54 @@ public static class AdaptiveCadencePolicy
         return doubled > ceiling ? ceiling : doubled;
     }
 
+    public static TimeSpan ComputeErrorBackoff(
+        QuotaErrorKind errorKind,
+        int consecutiveFailures,
+        bool isOnBattery)
+    {
+        var failures = Math.Max(1, consecutiveFailures);
+
+        return errorKind switch
+        {
+            QuotaErrorKind.Offline => isOnBattery
+                ? TimeSpan.FromMinutes(10)
+                : (failures == 1 ? TimeSpan.FromMinutes(2) : TimeSpan.FromMinutes(5)),
+
+            QuotaErrorKind.RateLimited => failures switch
+            {
+                1 => TimeSpan.FromMinutes(5),
+                2 => TimeSpan.FromMinutes(10),
+                3 => TimeSpan.FromMinutes(15),
+                _ => TimeSpan.FromMinutes(30)
+            },
+
+            QuotaErrorKind.CliNotInstalled or
+            QuotaErrorKind.InvalidCustomPath or
+            QuotaErrorKind.AuthRequired or
+            QuotaErrorKind.ProcessLaunchFailed or
+            QuotaErrorKind.ParseError => isOnBattery
+                ? (failures == 1 ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(30))
+                : (failures == 1 ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(15)),
+
+            _ => isOnBattery
+                ? failures switch
+                {
+                    1 => TimeSpan.FromMinutes(5),
+                    2 => TimeSpan.FromMinutes(10),
+                    3 => TimeSpan.FromMinutes(20),
+                    _ => TimeSpan.FromMinutes(30)
+                }
+                : failures switch
+                {
+                    1 => TimeSpan.FromMinutes(1),
+                    2 => TimeSpan.FromMinutes(2),
+                    3 => TimeSpan.FromMinutes(5),
+                    4 => TimeSpan.FromMinutes(10),
+                    _ => TimeSpan.FromMinutes(15)
+                }
+        };
+    }
+
     internal static bool HasQuotaMoved(QuotaSnapshot previous, QuotaSnapshot current)
     {
         var prevBuckets = new Dictionary<string, QuotaBucket>(StringComparer.OrdinalIgnoreCase);

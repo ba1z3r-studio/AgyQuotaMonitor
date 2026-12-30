@@ -17,7 +17,8 @@ internal static class TrayIconRenderer
         bool isLoading,
         bool hasError,
         UsageDisplayMode displayMode = UsageDisplayMode.Remaining,
-        TrayIconStyle style = TrayIconStyle.Badge)
+        TrayIconStyle style = TrayIconStyle.Badge,
+        QuotaErrorKind errorKind = QuotaErrorKind.None)
     {
         const int size = 32;
         using var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -27,6 +28,7 @@ internal static class TrayIconRenderer
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.Clear(Color.Transparent);
 
+        var isWarningError = errorKind is QuotaErrorKind.Offline or QuotaErrorKind.RateLimited or QuotaErrorKind.Timeout;
         var lowestBucket = snapshot?.GetLowestFiveHourBucket();
         Color accentColor;
         string label;
@@ -54,8 +56,10 @@ internal static class TrayIconRenderer
         }
         else if (hasError)
         {
-            accentColor = Color.FromArgb(252, 129, 129);
-            label = "!";
+            accentColor = isWarningError
+                ? Color.FromArgb(246, 173, 85)
+                : Color.FromArgb(252, 129, 129);
+            label = errorKind == QuotaErrorKind.Offline ? "OFF" : "!";
         }
         else
         {
@@ -101,6 +105,18 @@ internal static class TrayIconRenderer
 
             var badgeFontSize = label.Length >= 3 ? 10.5f : 13.0f;
             DrawCenteredLabel(g, label, badgeFontSize, new RectangleF(0, 1, size, size));
+        }
+
+        if (lowestBucket is not null && hasError)
+        {
+            var dotColor = isWarningError
+                ? Color.FromArgb(246, 173, 85)
+                : Color.FromArgb(252, 129, 129);
+            var dotRect = new RectangleF(size - 8.5f, 2.5f, 6f, 6f);
+            using var dotBrush = new SolidBrush(dotColor);
+            using var dotRing = new Pen(Color.FromArgb(24, 27, 34), 1.0f);
+            g.FillEllipse(dotBrush, dotRect);
+            g.DrawEllipse(dotRing, dotRect);
         }
 
         var hIcon = bitmap.GetHicon();

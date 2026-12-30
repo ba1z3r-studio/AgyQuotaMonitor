@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using AgyQuotaMonitor.Core.Models;
 
 namespace AgyQuotaMonitor.Core.Services;
 
@@ -98,13 +99,17 @@ public sealed class AgyCliRunner : IAgyCliRunner
     {
         if (!string.IsNullOrWhiteSpace(customExecutablePath) && !IsValidCustomExecutablePath(customExecutablePath))
         {
-            return AgyCliResult.Failure("CustomAgyPath must point to an existing agy.exe executable.");
+            return AgyCliResult.Failure(
+                "CustomAgyPath must point to an existing agy.exe executable.",
+                errorKind: QuotaErrorKind.InvalidCustomPath);
         }
 
         var exePath = ResolveExecutablePath(customExecutablePath);
         if (exePath is null)
         {
-            return AgyCliResult.Failure("agy.exe not found. Ensure Antigravity CLI is installed at %LOCALAPPDATA%\\agy\\bin\\agy.exe or on PATH.");
+            return AgyCliResult.Failure(
+                "agy.exe not found. Ensure Antigravity CLI is installed at %LOCALAPPDATA%\\agy\\bin\\agy.exe or on PATH.",
+                errorKind: QuotaErrorKind.CliNotInstalled);
         }
 
         var workingDirectory = Path.GetTempPath();
@@ -138,12 +143,16 @@ public sealed class AgyCliRunner : IAgyCliRunner
         {
             if (!process.Start())
             {
-                return AgyCliResult.Failure("Failed to start agy.exe process.");
+                return AgyCliResult.Failure(
+                    "Failed to start agy.exe process.",
+                    errorKind: QuotaErrorKind.ProcessLaunchFailed);
             }
         }
         catch (Exception ex)
         {
-            return AgyCliResult.Failure($"Unable to launch agy.exe: {ex.Message}");
+            return AgyCliResult.Failure(
+                $"Unable to launch agy.exe: {ex.Message}",
+                errorKind: QuotaErrorKind.ProcessLaunchFailed);
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -173,9 +182,9 @@ public sealed class AgyCliRunner : IAgyCliRunner
             TryKillProcess(process);
             if (cancellationToken.IsCancellationRequested)
             {
-                return AgyCliResult.Failure("Quota check was cancelled.");
+                return AgyCliResult.Failure("Quota check was cancelled.", errorKind: QuotaErrorKind.Cancelled);
             }
-            return AgyCliResult.Failure("agy usage timed out after 15 seconds.");
+            return AgyCliResult.Failure("agy usage timed out after 15 seconds.", errorKind: QuotaErrorKind.Timeout);
         }
         catch (Exception ex)
         {

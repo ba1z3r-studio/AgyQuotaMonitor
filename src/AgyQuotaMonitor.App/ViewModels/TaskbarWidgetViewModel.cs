@@ -19,6 +19,8 @@ internal sealed class TaskbarWidgetViewModel : INotifyPropertyChanged
     private bool _hasWeeklyData = true;
     private bool _hasErrorWithoutData;
     private string _errorShortText = "Quota !";
+    private QuotaErrorKind _errorKind = QuotaErrorKind.None;
+    private bool _isErrorWarning;
     private bool _isStale;
     private string _tooltipText = "Antigravity Quota";
     private string _accessibleName = "Antigravity Quota taskbar meter";
@@ -84,6 +86,18 @@ internal sealed class TaskbarWidgetViewModel : INotifyPropertyChanged
         private set => SetField(ref _errorShortText, value);
     }
 
+    public QuotaErrorKind ErrorKind
+    {
+        get => _errorKind;
+        private set => SetField(ref _errorKind, value);
+    }
+
+    public bool IsErrorWarning
+    {
+        get => _isErrorWarning;
+        private set => SetField(ref _isErrorWarning, value);
+    }
+
     public bool IsStale
     {
         get => _isStale;
@@ -118,6 +132,7 @@ internal sealed class TaskbarWidgetViewModel : INotifyPropertyChanged
     {
         var snapshot = monitor.CurrentSnapshot;
         var error = monitor.LastError;
+        var errorInfo = monitor.LastErrorInfo;
         var isRefreshing = monitor.IsRefreshing;
         var displayMode = monitor.Settings.DisplayMode;
         var position = monitor.Settings.TaskbarWidgetPosition;
@@ -125,20 +140,31 @@ internal sealed class TaskbarWidgetViewModel : INotifyPropertyChanged
         IsPositionNearTray = position == TaskbarWidgetPosition.NearTray;
         IsPositionLeft = position == TaskbarWidgetPosition.Left;
 
-        TooltipText = QuotaFormatter.FormatTrayTooltip(snapshot, error, isRefreshing, displayMode);
+        TooltipText = QuotaFormatter.FormatTrayTooltip(snapshot, error, isRefreshing, displayMode, errorInfo);
 
-        var hasError = !string.IsNullOrWhiteSpace(error);
+        var hasError = (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None) || !string.IsNullOrWhiteSpace(error);
+        ErrorKind = errorInfo?.Kind ?? (hasError ? QuotaErrorKind.Unknown : QuotaErrorKind.None);
+        IsErrorWarning = errorInfo?.IsWarningSeverity ?? false;
+
         if (snapshot is null)
         {
             IsStale = false;
             if (hasError)
             {
                 HasErrorWithoutData = true;
-                ErrorShortText = error!.Contains("agy login", StringComparison.OrdinalIgnoreCase) ||
-                                 error.Contains("signed in", StringComparison.OrdinalIgnoreCase)
-                    ? "Sign in"
-                    : "Quota !";
-                AccessibleName = $"Antigravity Quota error: {ErrorShortText}. Click to open details.";
+                if (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None)
+                {
+                    ErrorShortText = errorInfo.ShortPillText;
+                    AccessibleName = $"Antigravity Quota status: {errorInfo.Title}. Click to open details.";
+                }
+                else
+                {
+                    ErrorShortText = error!.Contains("agy login", StringComparison.OrdinalIgnoreCase) ||
+                                     error.Contains("signed in", StringComparison.OrdinalIgnoreCase)
+                        ? "Sign in"
+                        : "Quota !";
+                    AccessibleName = $"Antigravity Quota error: {ErrorShortText}. Click to open details.";
+                }
             }
             else
             {
@@ -195,9 +221,12 @@ internal sealed class TaskbarWidgetViewModel : INotifyPropertyChanged
         }
 
         var modeSuffix = displayMode == UsageDisplayMode.Used ? "used" : "remaining";
-        AccessibleName = HasWeeklyData
-            ? $"Antigravity Quota: 5-hour {FiveHourValueText} {modeSuffix}, Weekly {WeeklyValueText} {modeSuffix}. Click to open details."
-            : $"Antigravity Quota: 5-hour {FiveHourValueText} {modeSuffix}. Click to open details.";
+        var baseAccessibleName = HasWeeklyData
+            ? $"Antigravity Quota: 5-hour {FiveHourValueText} {modeSuffix}, Weekly {WeeklyValueText} {modeSuffix}."
+            : $"Antigravity Quota: 5-hour {FiveHourValueText} {modeSuffix}.";
+        AccessibleName = hasError && errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None
+            ? $"{baseAccessibleName} Cached data ({errorInfo.Title}). Click to open details."
+            : $"{baseAccessibleName} Click to open details.";
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? name = null)

@@ -53,12 +53,21 @@ public sealed class ViewModelTests : IDisposable
         Assert.True(vm.HasErrorWithoutData);
         Assert.Equal("Sign in", vm.ErrorShortText);
 
-        // Generic error without snapshot
+        // Timeout error without snapshot
         runner.NextResult = AgyCliResult.Failure("Network timeout.");
         await service.RefreshNowAsync();
         vm.SyncFromService(service);
         Assert.True(vm.HasErrorWithoutData);
+        Assert.Equal("Timeout", vm.ErrorShortText);
+        Assert.True(vm.IsErrorWarning);
+
+        // Generic error without snapshot
+        runner.NextResult = AgyCliResult.Failure("Unexpected glitch");
+        await service.RefreshNowAsync();
+        vm.SyncFromService(service);
+        Assert.True(vm.HasErrorWithoutData);
         Assert.Equal("Quota !", vm.ErrorShortText);
+        Assert.False(vm.IsErrorWarning);
 
         // Valid snapshot without weekly bucket (Remaining mode)
         runner.NextResult = AgyCliResult.Success(0, BuildJson(0.70, includeWeekly: false, now), "");
@@ -155,6 +164,99 @@ public sealed class ViewModelTests : IDisposable
               }
             }
             """;
+    }
+
+    [Fact]
+    public async Task FlyoutAndTaskbarViewModels_ExposeStructuredErrorStatesAndRecover()
+    {
+        var now = new DateTimeOffset(2026, 12, 30, 5, 0, 0, TimeSpan.Zero);
+        var connectivity = new FakeConnectivityChecker(isOnline: true);
+        var store = new SettingsStore(_tempDir);
+        var runner = new FakeCliRunner();
+        using var service = new QuotaMonitorService(
+            runner,
+            store,
+            clock: () => now,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir),
+            connectivityChecker: connectivity);
+
+        using var themeManager = new ThemeManager();
+        var flyoutVm = new FlyoutViewModel(service, themeManager, () => { }, () => { }, hasSessionThemeOverride: false);
+        var pillVm = new TaskbarWidgetViewModel();
+
+        // Offline
+        connectivity.IsOnline = false;
+        await service.RefreshNowAsync();
+        flyoutVm.SyncFromService();
+        pillVm.SyncFromService(service);
+        Assert.Equal(QuotaErrorKind.Offline, flyoutVm.ErrorKind);
+        Assert.Equal("No internet connection", flyoutVm.ErrorTitle);
+        Assert.True(flyoutVm.IsWarningBanner);
+        Assert.Equal("Waiting for network", flyoutVm.AutoRefreshStatusText);
+        Assert.Equal("Offline", pillVm.ErrorShortText);
+        Assert.True(pillVm.IsErrorWarning);
+
+        // CLI not installed
+        connectivity.IsOnline = true;
+        runner.NextResult = AgyCliResult.Failure("agy.exe not found", errorKind: QuotaErrorKind.CliNotInstalled);
+        await service.RefreshNowAsync();
+        flyoutVm.SyncFromService();
+        pillVm.SyncFromService(service);
+        Assert.Equal(QuotaErrorKind.CliNotInstalled, flyoutVm.ErrorKind);
+        Assert.False(flyoutVm.IsWarningBanner);
+        Assert.True(flyoutVm.HasErrorAction);
+        Assert.Equal("Install CLI", flyoutVm.ErrorActionLabel);
+        Assert.Equal("No CLI", pillVm.ErrorShortText);
+        Assert.False(pillVm.IsErrorWarning);
+
+        // Auth required
+        runner.NextResult = AgyCliResult.Failure("Not signed in. Run agy login.");
+        await service.RefreshNowAsync();
+        flyoutVm.SyncFromService();
+        pillVm.SyncFromService(service);
+        Assert.Equal(QuotaErrorKind.AuthRequired, flyoutVm.ErrorKind);
+        Assert.True(flyoutVm.HasErrorAction);
+        Assert.Equal("Copy 'agy login'", flyoutVm.ErrorActionLabel);
+        Assert.Equal("Sign in", pillVm.ErrorShortText);
+
+        // Server unavailable
+        runner.NextResult = AgyCliResult.Failure("503 Service Unavailable");
+        await service.RefreshNowAsync();
+        flyoutVm.SyncFromService();
+        pillVm.SyncFromService(service);
+        Assert.Equal(QuotaErrorKind.ServerUnavailable, flyoutVm.ErrorKind);
+        Assert.False(flyoutVm.IsWarningBanner);
+        Assert.False(flyoutVm.HasErrorAction);
+        Assert.Equal("Server !", pillVm.ErrorShortText);
+
+        // Rate limited
+        runner.NextResult = AgyCliResult.Failure("429 Too Many Requests");
+        await service.RefreshNowAsync();
+        flyoutVm.SyncFromService();
+        pillVm.SyncFromService(service);
+        Assert.Equal(QuotaErrorKind.RateLimited, flyoutVm.ErrorKind);
+        Assert.True(flyoutVm.IsWarningBanner);
+        Assert.Equal("Limit !", pillVm.ErrorShortText);
+
+        // Recovery clears error state cleanly
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.75, includeWeekly: true, now), "");
+        await service.RefreshNowAsync();
+        flyoutVm.SyncFromService();
+        pillVm.SyncFromService(service);
+        Assert.False(flyoutVm.HasError);
+        Assert.Equal(QuotaErrorKind.None, flyoutVm.ErrorKind);
+        Assert.False(pillVm.HasErrorWithoutData);
+        Assert.Equal("75%", pillVm.FiveHourValueText);
+    }
+
+    private sealed class FakeConnectivityChecker : INetworkConnectivityChecker
+    {
+        public FakeConnectivityChecker(bool isOnline) => IsOnline = isOnline;
+        public bool IsOnline { get; set; }
+        public event EventHandler<bool>? ConnectivityChanged { add { } remove { } }
+        public bool IsNetworkAvailable() => IsOnline;
+        public void Dispose() { }
     }
 
     private sealed class FakeCliRunner : IAgyCliRunner

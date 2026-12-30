@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using AgyQuotaMonitor.Core.Models;
 using Microsoft.Win32.SafeHandles;
 
 namespace AgyQuotaMonitor.Core.Services;
@@ -44,7 +45,7 @@ internal static class WindowsHeadlessProcessRunner
 
         if (cancellationToken.IsCancellationRequested)
         {
-            return AgyCliResult.Failure("Quota check was cancelled.");
+            return AgyCliResult.Failure("Quota check was cancelled.", errorKind: QuotaErrorKind.Cancelled);
         }
 
         return await RunWindowsAsync(exePath, arguments, workingDirectory, timeout, cancellationToken)
@@ -219,7 +220,9 @@ internal static class WindowsHeadlessProcessRunner
 
             if (!launched)
             {
-                return AgyCliResult.Failure($"Unable to launch {Path.GetFileName(exePath)}: Win32 error {launchError}.");
+                return AgyCliResult.Failure(
+                    $"Unable to launch {Path.GetFileName(exePath)}: Win32 error {launchError}.",
+                    errorKind: QuotaErrorKind.ProcessLaunchFailed);
             }
 
             hProcess = pi.hProcess;
@@ -229,7 +232,9 @@ internal static class WindowsHeadlessProcessRunner
             {
                 var assignErr = Marshal.GetLastWin32Error();
                 TerminateProcess(hProcess, 1);
-                return AgyCliResult.Failure($"Unable to assign {Path.GetFileName(exePath)} to job object: Win32 error {assignErr}.");
+                return AgyCliResult.Failure(
+                    $"Unable to assign {Path.GetFileName(exePath)} to job object: Win32 error {assignErr}.",
+                    errorKind: QuotaErrorKind.ProcessLaunchFailed);
             }
 
             var resumeResult = ResumeThread(hThread);
@@ -237,7 +242,9 @@ internal static class WindowsHeadlessProcessRunner
             {
                 var resumeErr = Marshal.GetLastWin32Error();
                 TerminateProcess(hProcess, 1);
-                return AgyCliResult.Failure($"Unable to resume {Path.GetFileName(exePath)}: Win32 error {resumeErr}.");
+                return AgyCliResult.Failure(
+                    $"Unable to resume {Path.GetFileName(exePath)}: Win32 error {resumeErr}.",
+                    errorKind: QuotaErrorKind.ProcessLaunchFailed);
             }
             CloseHandle(hThread);
             hThread = IntPtr.Zero;
@@ -282,11 +289,11 @@ internal static class WindowsHeadlessProcessRunner
 
                 if (cancellationToken.IsCancellationRequested)
                 {
-                    return AgyCliResult.Failure("Quota check was cancelled.");
+                    return AgyCliResult.Failure("Quota check was cancelled.", errorKind: QuotaErrorKind.Cancelled);
                 }
 
                 var seconds = (int)Math.Ceiling(timeout.TotalSeconds);
-                return AgyCliResult.Failure($"agy usage timed out after {seconds} seconds.");
+                return AgyCliResult.Failure($"agy usage timed out after {seconds} seconds.", errorKind: QuotaErrorKind.Timeout);
             }
 
             var exitCode = GetExitCodeProcess(hProcess, out var rawExitCode) ? unchecked((int)rawExitCode) : 0;

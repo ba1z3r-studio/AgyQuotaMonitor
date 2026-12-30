@@ -32,6 +32,7 @@ public partial class App : Application
     private bool _isIsolated;
 
     private ThemeManager? _themeManager;
+    private SystemNetworkConnectivityChecker? _connectivityChecker;
     private QuotaMonitorService? _monitorService;
     private AgyActivityWatcher? _activityWatcher;
     private EventHandler? _stateChangedHandler;
@@ -57,6 +58,7 @@ public partial class App : Application
         QuotaHealthStatus? Health,
         bool IsLoading,
         bool HasError,
+        QuotaErrorKind ErrorKind,
         bool HasSnapshot,
         UsageDisplayMode DisplayMode,
         TrayIconStyle Style);
@@ -128,12 +130,14 @@ public partial class App : Application
         }
 
         var settingsStore = new SettingsStore(settingsDir);
+        _connectivityChecker = new SystemNetworkConnectivityChecker();
         _monitorService = new QuotaMonitorService(
             new AgyCliRunner(),
             settingsStore,
             isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
             appVersion: AppVersionInfo.DisplayVersion,
-            onError: (src, ex) => DiagnosticLogger.LogException(src, ex));
+            onError: (src, ex) => DiagnosticLogger.LogException(src, ex),
+            connectivityChecker: _connectivityChecker);
 
         if (!isIsolated)
         {
@@ -330,6 +334,12 @@ public partial class App : Application
 
                 while (!token.IsCancellationRequested)
                 {
+                    if (_connectivityChecker is not null && !_connectivityChecker.IsNetworkAvailable())
+                    {
+                        await Task.Delay(TimeSpan.FromMinutes(2), token).ConfigureAwait(false);
+                        continue;
+                    }
+
                     var update = await GitHubUpdateChecker.CheckForUpdateAsync(AppVersionInfo.CurrentVersion, token).ConfigureAwait(false);
                     if (update is not null && !token.IsCancellationRequested)
                     {
@@ -472,7 +482,9 @@ public partial class App : Application
         }
 
         var snapshot = _monitorService.CurrentSnapshot;
-        var hasError = !string.IsNullOrWhiteSpace(_monitorService.LastError);
+        var errorInfo = _monitorService.LastErrorInfo;
+        var errorKind = errorInfo?.Kind ?? QuotaErrorKind.None;
+        var hasError = errorKind != QuotaErrorKind.None || !string.IsNullOrWhiteSpace(_monitorService.LastError);
         var isRefreshing = _monitorService.IsRefreshing;
         var displayMode = _monitorService.Settings.DisplayMode;
         var trayStyle = _monitorService.Settings.TrayStyle;
@@ -484,6 +496,7 @@ public partial class App : Application
             lowestBucket?.HealthStatus,
             isRefreshing,
             hasError,
+            errorKind,
             snapshot is not null,
             displayMode,
             trayStyle);
@@ -495,7 +508,8 @@ public partial class App : Application
                 isRefreshing,
                 hasError,
                 displayMode,
-                trayStyle);
+                trayStyle,
+                errorKind);
 
             var previousIcon = _activeTrayIcon;
             _activeTrayIcon = newIcon;
@@ -508,7 +522,8 @@ public partial class App : Application
             _monitorService.CurrentSnapshot,
             _monitorService.LastError,
             _monitorService.IsRefreshing,
-            _monitorService.Settings.DisplayMode);
+            _monitorService.Settings.DisplayMode,
+            errorInfo);
 
         if (_startupMenuItem is not null)
         {
@@ -662,6 +677,9 @@ public partial class App : Application
             _monitorService.Dispose();
             _monitorService = null;
         }
+
+        _connectivityChecker?.Dispose();
+        _connectivityChecker = null;
 
         if (_flyoutWindow is not null)
         {

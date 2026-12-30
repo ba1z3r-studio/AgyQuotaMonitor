@@ -28,7 +28,13 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     private bool _isEmpty;
     private bool _hasError;
     private bool _isStale;
+    private QuotaErrorKind _errorKind = QuotaErrorKind.None;
+    private QuotaErrorActionKind _errorAction = QuotaErrorActionKind.None;
+    private string _errorTitle = string.Empty;
     private string _errorMessage = string.Empty;
+    private string _errorGuidance = string.Empty;
+    private string _errorTechnicalDetails = string.Empty;
+    private bool _isWarningBanner;
     private string _updatedAgoText = "Checking...";
     private string _autoRefreshStatusText = "Auto: Smart";
     private DateTimeOffset? _lastCapturedAtUtc;
@@ -53,6 +59,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         ToggleSettingsCommand = new RelayCommand(() => IsSettingsOpen = !IsSettingsOpen);
         CloseCommand = new RelayCommand(_hideFlyout);
         CopyErrorCommand = new RelayCommand(CopyErrorToClipboard, () => HasError);
+        ErrorActionCommand = new RelayCommand(ExecuteErrorAction, () => HasErrorAction);
         QuitCommand = new RelayCommand(_exitApplication);
         OpenUpdateUrlCommand = new RelayCommand(OpenUpdateUrl, () => HasAvailableUpdate);
 
@@ -117,6 +124,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public RelayCommand ToggleSettingsCommand { get; }
     public RelayCommand CloseCommand { get; }
     public RelayCommand CopyErrorCommand { get; }
+    public RelayCommand ErrorActionCommand { get; }
     public RelayCommand QuitCommand { get; }
     public RelayCommand OpenUpdateUrlCommand { get; }
     public RelayCommand SetThemeCommand { get; }
@@ -177,11 +185,58 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         private set => SetField(ref _isStale, value);
     }
 
+    public QuotaErrorKind ErrorKind
+    {
+        get => _errorKind;
+        private set => SetField(ref _errorKind, value);
+    }
+
+    public string ErrorTitle
+    {
+        get => _errorTitle;
+        private set => SetField(ref _errorTitle, value);
+    }
+
     public string ErrorMessage
     {
         get => _errorMessage;
         private set => SetField(ref _errorMessage, value);
     }
+
+    public string ErrorGuidance
+    {
+        get => _errorGuidance;
+        private set
+        {
+            if (SetField(ref _errorGuidance, value))
+            {
+                OnPropertyChanged(nameof(HasErrorGuidance));
+            }
+        }
+    }
+
+    public bool HasErrorGuidance => !string.IsNullOrWhiteSpace(_errorGuidance);
+
+    public string ErrorTechnicalDetails
+    {
+        get => _errorTechnicalDetails;
+        private set => SetField(ref _errorTechnicalDetails, value);
+    }
+
+    public bool IsWarningBanner
+    {
+        get => _isWarningBanner;
+        private set => SetField(ref _isWarningBanner, value);
+    }
+
+    public bool HasErrorAction => _errorAction != QuotaErrorActionKind.None;
+
+    public string ErrorActionLabel => _errorAction switch
+    {
+        QuotaErrorActionKind.InstallCli => "Install CLI",
+        QuotaErrorActionKind.SignInHelp => "Copy 'agy login'",
+        _ => string.Empty
+    };
 
     public string UpdatedAgoText
     {
@@ -438,10 +493,40 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         var now = DateTimeOffset.UtcNow;
         var snapshot = _monitor.CurrentSnapshot;
         var error = _monitor.LastError;
+        var errorInfo = _monitor.LastErrorInfo;
 
         IsRefreshing = _monitor.IsRefreshing;
-        HasError = !string.IsNullOrWhiteSpace(error);
-        ErrorMessage = error ?? string.Empty;
+        HasError = (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None) || !string.IsNullOrWhiteSpace(error);
+        if (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None)
+        {
+            ErrorKind = errorInfo.Kind;
+            ErrorTitle = errorInfo.Title;
+            ErrorMessage = errorInfo.Summary;
+            ErrorGuidance = errorInfo.Guidance;
+            ErrorTechnicalDetails = errorInfo.TechnicalDetails;
+            IsWarningBanner = errorInfo.IsWarningSeverity;
+            SetErrorAction(errorInfo.RecommendedAction);
+        }
+        else if (!string.IsNullOrWhiteSpace(error))
+        {
+            ErrorKind = QuotaErrorKind.Unknown;
+            ErrorTitle = "Unable to check quota";
+            ErrorMessage = error;
+            ErrorGuidance = string.Empty;
+            ErrorTechnicalDetails = error;
+            IsWarningBanner = false;
+            SetErrorAction(QuotaErrorActionKind.None);
+        }
+        else
+        {
+            ErrorKind = QuotaErrorKind.None;
+            ErrorTitle = string.Empty;
+            ErrorMessage = string.Empty;
+            ErrorGuidance = string.Empty;
+            ErrorTechnicalDetails = string.Empty;
+            IsWarningBanner = false;
+            SetErrorAction(QuotaErrorActionKind.None);
+        }
 
         var displayMode = _monitor.Settings.DisplayMode;
         if (snapshot is not null)
@@ -484,12 +569,14 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
             UpdatedAgoText = IsRefreshing ? "Checking..." : "Not updated";
         }
 
-        AutoRefreshStatusText = _monitor.Settings.PollIntervalMinutes switch
-        {
-            AppSettings.SmartPollInterval => $"Auto: Smart ({Math.Max(1, (int)Math.Round((_monitor.ActivePollDelay ?? TimeSpan.FromMinutes(5)).TotalMinutes))}m)",
-            <= 0 => "Auto: Off",
-            var m => $"Auto: {m}m"
-        };
+        AutoRefreshStatusText = ErrorKind == QuotaErrorKind.Offline && _monitor.Settings.PollIntervalMinutes != 0
+            ? "Waiting for network"
+            : _monitor.Settings.PollIntervalMinutes switch
+            {
+                AppSettings.SmartPollInterval => $"Auto: Smart ({Math.Max(1, (int)Math.Round((_monitor.ActivePollDelay ?? TimeSpan.FromMinutes(5)).TotalMinutes))}m)",
+                <= 0 => "Auto: Off",
+                var m => $"Auto: {m}m"
+            };
 
         NotifyPollIntervalChanged();
         OnPropertyChanged(nameof(SelectedAlertThreshold));
@@ -564,18 +651,66 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         }
     }
 
+    private void SetErrorAction(QuotaErrorActionKind action)
+    {
+        if (_errorAction == action)
+        {
+            return;
+        }
+
+        _errorAction = action;
+        OnPropertyChanged(nameof(HasErrorAction));
+        OnPropertyChanged(nameof(ErrorActionLabel));
+        ErrorActionCommand.RaiseCanExecuteChanged();
+    }
+
+    private void ExecuteErrorAction()
+    {
+        switch (_errorAction)
+        {
+            case QuotaErrorActionKind.InstallCli:
+                try
+                {
+                    Process.Start(new ProcessStartInfo("https://antigravity.google") { UseShellExecute = true });
+                }
+                catch
+                {
+                    // Ignore shell launch errors
+                }
+                break;
+
+            case QuotaErrorActionKind.SignInHelp:
+                try
+                {
+                    Clipboard.SetText("agy login");
+                }
+                catch
+                {
+                    // Ignore clipboard lock contention
+                }
+                break;
+        }
+    }
+
     private void CopyErrorToClipboard()
     {
-        if (!string.IsNullOrWhiteSpace(ErrorMessage))
+        if (string.IsNullOrWhiteSpace(ErrorMessage) && string.IsNullOrWhiteSpace(ErrorTechnicalDetails))
         {
-            try
-            {
-                Clipboard.SetText(ErrorMessage);
-            }
-            catch
-            {
-                // Ignore clipboard lock contention
-            }
+            return;
+        }
+
+        var text = !string.IsNullOrWhiteSpace(ErrorTechnicalDetails) &&
+                   !string.Equals(ErrorTechnicalDetails, ErrorMessage, StringComparison.Ordinal)
+            ? $"{ErrorTitle}: {ErrorMessage}\n{ErrorTechnicalDetails}"
+            : ErrorMessage;
+
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch
+        {
+            // Ignore clipboard lock contention
         }
     }
 

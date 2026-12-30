@@ -33,7 +33,8 @@ public sealed class StatusJsonExporter
         string appVersion,
         bool isStale,
         string? error,
-        DateTimeOffset nowUtc)
+        DateTimeOffset nowUtc,
+        QuotaErrorInfo? errorInfo = null)
     {
         try
         {
@@ -69,11 +70,23 @@ public sealed class StatusJsonExporter
                 }
             }
 
+            var hasError = (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None) || !string.IsNullOrWhiteSpace(error);
+            var status = errorInfo?.Kind == QuotaErrorKind.Offline
+                ? "offline"
+                : isStale && snapshot is not null
+                    ? "stale"
+                    : hasError
+                        ? "error"
+                        : "ok";
+            var errorKind = errorInfo is { Kind: not QuotaErrorKind.None } ? errorInfo.MachineCode : null;
+
             var payload = new StatusExportPayload(
                 SchemaVersion: 1,
                 AppVersion: appVersion,
+                Status: status,
                 CapturedAtUtc: snapshot?.CapturedAtUtc,
                 IsStale: isStale,
+                ErrorKind: errorKind,
                 Error: string.IsNullOrWhiteSpace(error) ? null : error,
                 LowestFiveHourRemainingPercent: lowestFiveHour?.RemainingPercent,
                 LowestFiveHourUsedPercent: lowestFiveHour?.UsedPercent,
@@ -94,8 +107,10 @@ public sealed class StatusJsonExporter
     private sealed record StatusExportPayload(
         int SchemaVersion,
         string AppVersion,
+        string Status,
         DateTimeOffset? CapturedAtUtc,
         bool IsStale,
+        string? ErrorKind,
         string? Error,
         int? LowestFiveHourRemainingPercent,
         int? LowestFiveHourUsedPercent,

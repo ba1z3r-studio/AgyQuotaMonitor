@@ -12,6 +12,8 @@ public sealed class QuotaMonitorService : IDisposable
     private readonly IAgyCliRunner _cliRunner;
     private readonly SettingsStore _settingsStore;
     private readonly StatusJsonExporter _statusExporter;
+    private readonly INetworkConnectivityChecker? _connectivityChecker;
+    private readonly EventHandler<bool>? _connectivityChangedHandler;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Func<bool> _isOnBattery;
     private readonly Action<string, Exception>? _onError;
@@ -28,6 +30,8 @@ public sealed class QuotaMonitorService : IDisposable
     private AppSettings _settings;
     private QuotaSnapshot? _currentSnapshot;
     private string? _lastError;
+    private QuotaErrorInfo? _lastErrorInfo;
+    private int _consecutiveFailureCount;
     private bool _isRefreshing;
     private TimeSpan? _activePollDelay;
     private CancellationTokenSource? _loopCts;
@@ -43,10 +47,12 @@ public sealed class QuotaMonitorService : IDisposable
         StatusJsonExporter? statusExporter = null,
         Func<bool>? isOnBattery = null,
         string? appVersion = null,
-        Action<string, Exception>? onError = null)
+        Action<string, Exception>? onError = null,
+        INetworkConnectivityChecker? connectivityChecker = null)
     {
         _cliRunner = cliRunner;
         _settingsStore = settingsStore;
+        _connectivityChecker = connectivityChecker;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         HistoryStore = historyStore ?? new QuotaHistoryStore();
         _statusExporter = statusExporter ?? new StatusJsonExporter();
@@ -59,6 +65,12 @@ public sealed class QuotaMonitorService : IDisposable
         _settings = _settingsStore.LoadSettings();
         _currentSnapshot = _settingsStore.LoadCachedSnapshot();
         _adaptiveWait = _isOnBattery() ? AdaptiveCadencePolicy.BatteryDefaultInterval : AdaptiveCadencePolicy.DefaultInterval;
+
+        if (_connectivityChecker is not null)
+        {
+            _connectivityChangedHandler = OnConnectivityChanged;
+            _connectivityChecker.ConnectivityChanged += _connectivityChangedHandler;
+        }
     }
 
     public event EventHandler? StateChanged;
@@ -81,6 +93,21 @@ public sealed class QuotaMonitorService : IDisposable
     public string? LastError
     {
         get { lock (_stateLock) return _lastError; }
+    }
+
+    public QuotaErrorInfo? LastErrorInfo
+    {
+        get { lock (_stateLock) return _lastErrorInfo; }
+    }
+
+    public int ConsecutiveFailureCount
+    {
+        get { lock (_stateLock) return _consecutiveFailureCount; }
+    }
+
+    public bool IsOffline
+    {
+        get { lock (_stateLock) return _lastErrorInfo?.Kind == QuotaErrorKind.Offline; }
     }
 
     public bool IsRefreshing
@@ -116,6 +143,7 @@ public sealed class QuotaMonitorService : IDisposable
         bool intervalChanged;
         QuotaSnapshot? snapshot;
         string? lastError;
+        QuotaErrorInfo? lastErrorInfo;
 
         lock (_stateLock)
         {
@@ -127,6 +155,7 @@ public sealed class QuotaMonitorService : IDisposable
             }
             snapshot = _currentSnapshot;
             lastError = _lastError;
+            lastErrorInfo = _lastErrorInfo;
         }
 
         if (intervalChanged)
@@ -136,7 +165,7 @@ public sealed class QuotaMonitorService : IDisposable
 
         if (normalized.ExportStatusJson && snapshot is not null)
         {
-            _statusExporter.Export(snapshot, HistoryStore, _appVersion, !string.IsNullOrWhiteSpace(lastError), lastError, _clock());
+            _statusExporter.Export(snapshot, HistoryStore, _appVersion, !string.IsNullOrWhiteSpace(lastError), lastError, _clock(), lastErrorInfo);
         }
 
         RaiseStateChanged();
@@ -147,10 +176,12 @@ public sealed class QuotaMonitorService : IDisposable
         ThrowIfDisposed();
         QuotaSnapshot? snapshot;
         bool refreshing;
+        QuotaErrorInfo? lastErrorInfo;
         lock (_stateLock)
         {
             snapshot = _currentSnapshot;
             refreshing = _isRefreshing;
+            lastErrorInfo = _lastErrorInfo;
         }
 
         if (refreshing)
@@ -158,7 +189,8 @@ public sealed class QuotaMonitorService : IDisposable
             return Task.CompletedTask;
         }
 
-        if (snapshot is not null && (_clock() - snapshot.CapturedAtUtc) <= maxAge)
+        var shouldRetryError = lastErrorInfo is not null && lastErrorInfo.Kind != QuotaErrorKind.RateLimited;
+        if (snapshot is not null && !shouldRetryError && (_clock() - snapshot.CapturedAtUtc) <= maxAge)
         {
             return Task.CompletedTask;
         }
@@ -218,6 +250,12 @@ public sealed class QuotaMonitorService : IDisposable
                 RaiseStateChanged();
 
                 var now = _clock();
+                if (_connectivityChecker is not null && !_connectivityChecker.IsNetworkAvailable())
+                {
+                    RecordFailure(QuotaErrorClassifier.CreateOffline(), now);
+                    return;
+                }
+
                 var cliResult = await _cliRunner.FetchUsageJsonAsync(settingsSnapshot.CustomAgyPath, token).ConfigureAwait(false);
                 if (IsDisposed || token.IsCancellationRequested)
                 {
@@ -226,40 +264,18 @@ public sealed class QuotaMonitorService : IDisposable
 
                 if (!cliResult.IsSuccess)
                 {
-                    var err = cliResult.ErrorMessage ?? "Failed to run agy usage.";
-                    QuotaSnapshot? cachedSnap;
-                    AppSettings curSettings;
-                    lock (_stateLock)
-                    {
-                        _lastError = err;
-                        cachedSnap = _currentSnapshot;
-                        curSettings = _settings;
-                    }
-
-                    if (curSettings.ExportStatusJson)
-                    {
-                        _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, err, now);
-                    }
+                    var isOnline = _connectivityChecker?.IsNetworkAvailable() ?? true;
+                    var errInfo = QuotaErrorClassifier.ClassifyCliFailure(cliResult, isOnline);
+                    RecordFailure(errInfo, now);
                     return;
                 }
 
                 var parseResult = AgyUsageParser.Parse(cliResult.StandardOutput, now);
                 if (!parseResult.IsSuccess || parseResult.Snapshot is null)
                 {
-                    var err = parseResult.ErrorMessage ?? "Unable to parse quota output.";
-                    QuotaSnapshot? cachedSnap;
-                    AppSettings curSettings;
-                    lock (_stateLock)
-                    {
-                        _lastError = err;
-                        cachedSnap = _currentSnapshot;
-                        curSettings = _settings;
-                    }
-
-                    if (curSettings.ExportStatusJson)
-                    {
-                        _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, err, now);
-                    }
+                    var isOnline = _connectivityChecker?.IsNetworkAvailable() ?? true;
+                    var errInfo = QuotaErrorClassifier.ClassifyParseFailure(parseResult, cliResult, isOnline);
+                    RecordFailure(errInfo, now);
                     return;
                 }
 
@@ -270,6 +286,8 @@ public sealed class QuotaMonitorService : IDisposable
                     var previousSnapshot = _currentSnapshot;
                     _currentSnapshot = newSnapshot;
                     _lastError = null;
+                    _lastErrorInfo = null;
+                    _consecutiveFailureCount = 0;
                     latestSettings = _settings;
 
                     if (latestSettings.PollIntervalMinutes == AppSettings.SmartPollInterval)
@@ -291,7 +309,7 @@ public sealed class QuotaMonitorService : IDisposable
 
                 if (latestSettings.ExportStatusJson)
                 {
-                    _statusExporter.Export(newSnapshot, HistoryStore, _appVersion, isStale: false, error: null, now);
+                    _statusExporter.Export(newSnapshot, HistoryStore, _appVersion, isStale: false, error: null, now, errorInfo: null);
                 }
             }
             catch (OperationCanceledException)
@@ -336,6 +354,96 @@ public sealed class QuotaMonitorService : IDisposable
                 }
             }
         }
+    }
+
+    private void RecordFailure(QuotaErrorInfo errInfo, DateTimeOffset now)
+    {
+        QuotaSnapshot? cachedSnap;
+        AppSettings curSettings;
+        lock (_stateLock)
+        {
+            _lastErrorInfo = errInfo;
+            _lastError = errInfo.Summary;
+            _consecutiveFailureCount++;
+            cachedSnap = _currentSnapshot;
+            curSettings = _settings;
+
+            if (curSettings.PollIntervalMinutes == AppSettings.SmartPollInterval)
+            {
+                _adaptiveWait = AdaptiveCadencePolicy.ComputeErrorBackoff(
+                    errInfo.Kind,
+                    _consecutiveFailureCount,
+                    _isOnBattery());
+                _activePollDelay = _adaptiveWait;
+            }
+        }
+
+        if (curSettings.ExportStatusJson)
+        {
+            _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, errInfo.Summary, now, errInfo);
+        }
+    }
+
+    private void OnConnectivityChanged(object? sender, bool isOnline)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (isOnline)
+        {
+            lock (_stateLock)
+            {
+                if (_lastErrorInfo?.Kind == QuotaErrorKind.Offline || _consecutiveFailureCount > 0)
+                {
+                    _consecutiveFailureCount = 0;
+                    if (_settings.PollIntervalMinutes == AppSettings.SmartPollInterval)
+                    {
+                        _adaptiveWait = _isOnBattery()
+                            ? AdaptiveCadencePolicy.BatteryDefaultInterval
+                            : AdaptiveCadencePolicy.DefaultInterval;
+                        _activePollDelay = _adaptiveWait;
+                    }
+                }
+            }
+
+            TriggerBackgroundRefresh();
+            return;
+        }
+
+        QuotaErrorInfo offlineInfo;
+        QuotaSnapshot? cachedSnap;
+        AppSettings curSettings;
+        lock (_stateLock)
+        {
+            if (_isRefreshing)
+            {
+                return;
+            }
+
+            offlineInfo = QuotaErrorClassifier.CreateOffline();
+            _lastErrorInfo = offlineInfo;
+            _lastError = offlineInfo.Summary;
+            cachedSnap = _currentSnapshot;
+            curSettings = _settings;
+
+            if (curSettings.PollIntervalMinutes == AppSettings.SmartPollInterval)
+            {
+                _adaptiveWait = AdaptiveCadencePolicy.ComputeErrorBackoff(
+                    QuotaErrorKind.Offline,
+                    Math.Max(1, _consecutiveFailureCount),
+                    _isOnBattery());
+                _activePollDelay = _adaptiveWait;
+            }
+        }
+
+        if (curSettings.ExportStatusJson)
+        {
+            _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, offlineInfo.Summary, _clock(), offlineInfo);
+        }
+
+        RaiseStateChanged();
     }
 
     private void TriggerBackgroundRefresh()
@@ -611,6 +719,11 @@ public sealed class QuotaMonitorService : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
+        }
+
+        if (_connectivityChecker is not null && _connectivityChangedHandler is not null)
+        {
+            _connectivityChecker.ConnectivityChanged -= _connectivityChangedHandler;
         }
 
         try

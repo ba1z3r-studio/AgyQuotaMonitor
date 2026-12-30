@@ -14,6 +14,8 @@
     <SolidColorBrush x:Key="BarTrackBrush" Color="#2C323E" />
     <SolidColorBrush x:Key="ErrorBannerBgBrush" Color="#2E1C20" />
     <SolidColorBrush x:Key="ErrorBannerBorderBrush" Color="#FC8181" />
+    <SolidColorBrush x:Key="WarningBannerBgBrush" Color="#2B2418" />
+    <SolidColorBrush x:Key="WarningBannerBorderBrush" Color="#F6AD55" />
     <SolidColorBrush x:Key="PrimaryBtnBgBrush" Color="#4FD1C5" />
     <SolidColorBrush x:Key="PrimaryBtnFgBrush" Color="#111827" />
     <SolidColorBrush x:Key="TaskbarPillBgBrush" Color="#1E222A" />

@@ -109,13 +109,19 @@ public static class QuotaFormatter
         QuotaSnapshot? snapshot,
         string? errorMessage,
         bool isLoading,
-        UsageDisplayMode displayMode = UsageDisplayMode.Remaining)
+        UsageDisplayMode displayMode = UsageDisplayMode.Remaining,
+        QuotaErrorInfo? errorInfo = null)
     {
         if (snapshot is null)
         {
             if (isLoading)
             {
                 return "Antigravity Quota\nChecking limits...";
+            }
+
+            if (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None)
+            {
+                return ClampTooltip($"Antigravity Quota\n{errorInfo.Title}");
             }
 
             var fallback = string.IsNullOrWhiteSpace(errorMessage)
@@ -163,6 +169,34 @@ public static class QuotaFormatter
                 {
                     sb.Append(line);
                 }
+            }
+        }
+
+        if (errorInfo is not null && errorInfo.Kind != QuotaErrorKind.None)
+        {
+            var trailer = errorInfo.Kind switch
+            {
+                QuotaErrorKind.Offline => "\nOffline (cached)",
+                QuotaErrorKind.CliNotInstalled => "\nCLI not found (cached)",
+                QuotaErrorKind.InvalidCustomPath => "\nInvalid CLI path (cached)",
+                QuotaErrorKind.AuthRequired => "\nSign in required (cached)",
+                QuotaErrorKind.ServerUnavailable => "\nServer unavailable (cached)",
+                QuotaErrorKind.RateLimited => "\nRate limited (cached)",
+                QuotaErrorKind.Timeout => "\nTimed out (cached)",
+                _ => "\nStale (error)"
+            };
+
+            if (sb.Length + trailer.Length <= MaxTrayTooltipLength)
+            {
+                sb.Append(trailer);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(errorMessage))
+        {
+            const string trailer = "\nStale (error)";
+            if (sb.Length + trailer.Length <= MaxTrayTooltipLength)
+            {
+                sb.Append(trailer);
             }
         }
 

@@ -384,37 +384,69 @@
             <!-- Error / Stale Banner -->
             <Border Grid.Row="1"
                     Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
-                    Background="{DynamicResource ErrorBannerBgBrush}"
-                    BorderBrush="{DynamicResource ErrorBannerBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="6"
                     Padding="10,8"
                     Margin="0,0,0,10">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{DynamicResource ErrorBannerBgBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource ErrorBannerBorderBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsWarningBanner}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource WarningBannerBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource WarningBannerBorderBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0"
+                               Text="{Binding ErrorTitle}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Grid.Row="1"
                                Text="{Binding ErrorMessage}"
                                FontSize="11.5"
                                TextWrapping="Wrap"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,2,0,0" />
+                    <TextBlock Grid.Row="2"
+                               Text="{Binding ErrorGuidance}"
+                               Visibility="{Binding HasErrorGuidance, Converter={StaticResource BoolToVis}}"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,2,0,0" />
+                    <WrapPanel Grid.Row="3" Margin="0,6,0,0">
                         <Button Content="Retry Now"
                                 Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding RefreshNowCommand}"
-                                Margin="0,0,6,0" />
-                        <Button Content="Copy Error"
+                                Margin="0,0,6,2" />
+                        <Button Content="{Binding ErrorActionLabel}"
                                 Style="{StaticResource SecondaryButtonStyle}"
-                                Command="{Binding CopyErrorCommand}" />
+                                Command="{Binding ErrorActionCommand}"
+                                Visibility="{Binding HasErrorAction, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,6,2" />
+                        <Button Content="Copy Details"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Command="{Binding CopyErrorCommand}"
+                                Margin="0,0,6,2" />
                         <TextBlock Text="Showing cached data"
                                    Visibility="{Binding IsStale, Converter={StaticResource BoolToVis}}"
                                    FontSize="11"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
-                                   Margin="8,0,0,0" />
-                    </StackPanel>
+                                   Margin="2,0,0,2" />
+                    </WrapPanel>
                 </Grid>
             </Border>
 
