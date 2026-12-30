@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+  #define MyAppVersion "1.4.1"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\release\_stage_bin"
@@ -28,8 +28,8 @@ OutputDir={#OutputDir}
 OutputBaseFilename=AgyQuotaMonitor-Setup-v{#MyAppVersion}
 SetupIconFile=..\src\AgyQuotaMonitor.App\Assets\app.ico
 UninstallDisplayIcon={app}\AgyQuotaMonitor.exe
-Compression=lzma2/max
-SolidCompression=yes
+Compression=zip
+SolidCompression=no
 WizardStyle=modern
 LicenseFile=..\LICENSE
 

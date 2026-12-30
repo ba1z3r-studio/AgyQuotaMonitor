@@ -5,7 +5,7 @@ namespace AgyQuotaMonitor.App;
 
 internal static class AppVersionInfo
 {
-    private static readonly Version FallbackVersion = new(1, 4, 0);
+    private static readonly Version FallbackVersion = new(1, 4, 1);
 
     public static Version CurrentVersion { get; } = ResolveVersion();
 
