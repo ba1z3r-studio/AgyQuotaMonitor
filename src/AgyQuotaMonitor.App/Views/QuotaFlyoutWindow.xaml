@@ -436,6 +436,11 @@
                                 Command="{Binding ErrorActionCommand}"
                                 Visibility="{Binding HasErrorAction, Converter={StaticResource BoolToVis}}"
                                 Margin="0,0,6,2" />
+                        <Button Content="{Binding SecondaryErrorActionLabel}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Command="{Binding SecondaryErrorActionCommand}"
+                                Visibility="{Binding HasSecondaryErrorAction, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,6,2" />
                         <Button Content="Copy Details"
                                 Style="{StaticResource SecondaryButtonStyle}"
                                 Command="{Binding CopyErrorCommand}"

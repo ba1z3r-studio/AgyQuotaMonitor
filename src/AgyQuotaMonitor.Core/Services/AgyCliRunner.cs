@@ -6,7 +6,30 @@ namespace AgyQuotaMonitor.Core.Services;
 
 public sealed class AgyCliRunner : IAgyCliRunner
 {
+    public const string OfficialInstallUrl = "https://antigravity.google";
+    public const string OfficialWindowsInstallCommand = "irm https://antigravity.google/cli/install.ps1 | iex";
+
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
+
+    public static bool IsAntigravityDesktopAppInstalled()
+    {
+        try
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                return false;
+            }
+
+            var appDir = Path.Combine(localAppData, "Programs", "antigravity");
+            return File.Exists(Path.Combine(appDir, "Antigravity.exe")) ||
+                   File.Exists(Path.Combine(appDir, "resources", "bin", "agy-desktop-helper.exe"));
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     internal static bool IsValidCustomExecutablePath(string? customExecutablePath)
     {

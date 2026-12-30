@@ -93,6 +93,69 @@ public sealed class ErrorHandlingAndConnectivityTests : IDisposable
     }
 
     [Fact]
+    public void Classifier_CliNotInstalled_TailorsGuidanceWhenDesktopAppDetected()
+    {
+        var desktopMissing = QuotaErrorClassifier.ClassifyCliFailure(
+            AgyCliResult.Failure("agy.exe not found", errorKind: QuotaErrorKind.CliNotInstalled),
+            isNetworkAvailable: true,
+            isDesktopAppDetected: true);
+        Assert.Equal(QuotaErrorKind.CliNotInstalled, desktopMissing.Kind);
+        Assert.True(desktopMissing.IsDesktopAppDetected);
+        Assert.Contains("one-time setup", desktopMissing.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Desktop App", desktopMissing.Summary, StringComparison.OrdinalIgnoreCase);
+
+        var standardMissing = QuotaErrorClassifier.ClassifyCliFailure(
+            AgyCliResult.Failure("agy.exe not found", errorKind: QuotaErrorKind.CliNotInstalled),
+            isNetworkAvailable: true,
+            isDesktopAppDetected: false);
+        Assert.False(standardMissing.IsDesktopAppDetected);
+        Assert.Equal("Antigravity CLI not found", standardMissing.Title);
+    }
+
+    [Fact]
+    public async Task QuotaMonitorService_AutoDetectsCliInstallAndRefreshesToHealthy()
+    {
+        var now = new DateTimeOffset(2026, 12, 30, 8, 0, 0, TimeSpan.Zero);
+        var connectivity = new FakeConnectivityChecker(isOnline: true);
+        var cliInstalled = false;
+        var runner = new FakeCliRunner
+        {
+            NextResult = AgyCliResult.Failure("agy.exe not found", errorKind: QuotaErrorKind.CliNotInstalled)
+        };
+        var recovered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var service = new QuotaMonitorService(
+            runner,
+            new SettingsStore(_tempDir),
+            clock: () => now,
+            historyStore: new QuotaHistoryStore(_tempDir),
+            statusExporter: new StatusJsonExporter(_tempDir),
+            connectivityChecker: connectivity,
+            isDesktopAppInstalled: () => true,
+            isCliInstalled: _ => cliInstalled,
+            cliInstallWatchInterval: TimeSpan.FromMilliseconds(25));
+
+        service.StateChanged += (_, _) =>
+        {
+            if (service.LastErrorInfo is null && service.CurrentSnapshot is not null)
+            {
+                recovered.TrySetResult(true);
+            }
+        };
+
+        await service.RefreshNowAsync();
+        Assert.Equal(QuotaErrorKind.CliNotInstalled, service.LastErrorInfo?.Kind);
+        Assert.True(service.LastErrorInfo?.IsDesktopAppDetected);
+
+        runner.NextResult = AgyCliResult.Success(0, BuildJson(0.91, now), "");
+        cliInstalled = true;
+
+        await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(service.LastErrorInfo);
+        Assert.Equal(91, service.CurrentSnapshot?.GetLowestFiveHourBucket()?.RemainingPercent);
+    }
+
+    [Fact]
     public void Classifier_ParseFailureDetectsServerHtmlAndPreservesParseMessage()
     {
         var htmlResult = AgyCliResult.Success(0, "<!DOCTYPE html><html>503 Service Unavailable</html>", "");

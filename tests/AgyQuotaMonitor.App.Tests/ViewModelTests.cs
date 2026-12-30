@@ -207,6 +207,8 @@ public sealed class ViewModelTests : IDisposable
         Assert.False(flyoutVm.IsWarningBanner);
         Assert.True(flyoutVm.HasErrorAction);
         Assert.Equal("Install CLI", flyoutVm.ErrorActionLabel);
+        Assert.True(flyoutVm.HasSecondaryErrorAction);
+        Assert.Equal("Copy Install Cmd", flyoutVm.SecondaryErrorActionLabel);
         Assert.Equal("No CLI", pillVm.ErrorShortText);
         Assert.False(pillVm.IsErrorWarning);
 
@@ -217,7 +219,9 @@ public sealed class ViewModelTests : IDisposable
         pillVm.SyncFromService(service);
         Assert.Equal(QuotaErrorKind.AuthRequired, flyoutVm.ErrorKind);
         Assert.True(flyoutVm.HasErrorAction);
-        Assert.Equal("Copy 'agy login'", flyoutVm.ErrorActionLabel);
+        Assert.Equal("Open 'agy login'", flyoutVm.ErrorActionLabel);
+        Assert.True(flyoutVm.HasSecondaryErrorAction);
+        Assert.Equal("Copy 'agy login'", flyoutVm.SecondaryErrorActionLabel);
         Assert.Equal("Sign in", pillVm.ErrorShortText);
 
         // Server unavailable

@@ -60,6 +60,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         CloseCommand = new RelayCommand(_hideFlyout);
         CopyErrorCommand = new RelayCommand(CopyErrorToClipboard, () => HasError);
         ErrorActionCommand = new RelayCommand(ExecuteErrorAction, () => HasErrorAction);
+        SecondaryErrorActionCommand = new RelayCommand(ExecuteSecondaryErrorAction, () => HasSecondaryErrorAction);
         QuitCommand = new RelayCommand(_exitApplication);
         OpenUpdateUrlCommand = new RelayCommand(OpenUpdateUrl, () => HasAvailableUpdate);
 
@@ -125,6 +126,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public RelayCommand CloseCommand { get; }
     public RelayCommand CopyErrorCommand { get; }
     public RelayCommand ErrorActionCommand { get; }
+    public RelayCommand SecondaryErrorActionCommand { get; }
     public RelayCommand QuitCommand { get; }
     public RelayCommand OpenUpdateUrlCommand { get; }
     public RelayCommand SetThemeCommand { get; }
@@ -234,6 +236,16 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
     public string ErrorActionLabel => _errorAction switch
     {
         QuotaErrorActionKind.InstallCli => "Install CLI",
+        QuotaErrorActionKind.SignInHelp => "Open 'agy login'",
+        _ => string.Empty
+    };
+
+    public bool HasSecondaryErrorAction =>
+        _errorAction is QuotaErrorActionKind.InstallCli or QuotaErrorActionKind.SignInHelp;
+
+    public string SecondaryErrorActionLabel => _errorAction switch
+    {
+        QuotaErrorActionKind.InstallCli => "Copy Install Cmd",
         QuotaErrorActionKind.SignInHelp => "Copy 'agy login'",
         _ => string.Empty
     };
@@ -661,7 +673,10 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
         _errorAction = action;
         OnPropertyChanged(nameof(HasErrorAction));
         OnPropertyChanged(nameof(ErrorActionLabel));
+        OnPropertyChanged(nameof(HasSecondaryErrorAction));
+        OnPropertyChanged(nameof(SecondaryErrorActionLabel));
         ErrorActionCommand.RaiseCanExecuteChanged();
+        SecondaryErrorActionCommand.RaiseCanExecuteChanged();
     }
 
     private void ExecuteErrorAction()
@@ -671,7 +686,7 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
             case QuotaErrorActionKind.InstallCli:
                 try
                 {
-                    Process.Start(new ProcessStartInfo("https://antigravity.google") { UseShellExecute = true });
+                    Process.Start(new ProcessStartInfo(AgyCliRunner.OfficialInstallUrl) { UseShellExecute = true });
                 }
                 catch
                 {
@@ -680,6 +695,20 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
                 break;
 
             case QuotaErrorActionKind.SignInHelp:
+                var exePath = AgyCliRunner.ResolveExecutablePath(_monitor.Settings.CustomAgyPath);
+                if (exePath is not null)
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(exePath, "login") { UseShellExecute = true });
+                        return;
+                    }
+                    catch
+                    {
+                        // Fall back to copying command below
+                    }
+                }
+
                 try
                 {
                     Clipboard.SetText("agy login");
@@ -689,6 +718,30 @@ internal sealed class FlyoutViewModel : INotifyPropertyChanged
                     // Ignore clipboard lock contention
                 }
                 break;
+        }
+    }
+
+    private void ExecuteSecondaryErrorAction()
+    {
+        var text = _errorAction switch
+        {
+            QuotaErrorActionKind.InstallCli => AgyCliRunner.OfficialWindowsInstallCommand,
+            QuotaErrorActionKind.SignInHelp => "agy login",
+            _ => string.Empty
+        };
+
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(text);
+        }
+        catch
+        {
+            // Ignore clipboard lock contention
         }
     }
 

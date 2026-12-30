@@ -113,6 +113,14 @@ Run from build output:
 Start-Process src\AgyQuotaMonitor.App\bin\Release\net10.0-windows\AgyQuotaMonitor.exe -ArgumentList "--show"
 ```
 
+## FAQ
+
+### Why do I need the `agy` CLI if I already have the Antigravity Desktop App?
+The Antigravity Desktop App does not bundle `agy.exe` or expose a documented local quota API. For your privacy and Google Antigravity ToS compliance, **Antigravity Quota Monitor never reads app credentials, cookies, or session files** — it only runs the official `agy.exe usage --json` command locally. Installing `agy` once (`irm https://antigravity.google/cli/install.ps1 | iex`) and running `agy login` with the same Google account tracks your shared quota across both the Desktop App and CLI. *(On `main` / upcoming `v1.5.0`, the app automatically detects the Desktop App, offers quick setup actions, and switches to live monitoring as soon as `agy.exe` is installed.)*
+
+### Does it work on all Antigravity plans (Free, Plus, Pro, Ultra, Team)?
+Yes. The monitor does not hardcode plan tiers or credit caps — it dynamically displays whatever model groups, remaining/used percentages, and reset timers your local `agy usage --json` reports for your signed-in account.
+
 ## Quick Troubleshooting
 
 - **Seeing `Sign in`?** Open a terminal, run `agy login`, then click **Retry Now** in the flyout.

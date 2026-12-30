@@ -20,7 +20,10 @@ public static class QuotaErrorClassifier
             ShortPillText: "Offline",
             IsTransient: true);
 
-    public static QuotaErrorInfo ClassifyCliFailure(AgyCliResult result, bool isNetworkAvailable = true)
+    public static QuotaErrorInfo ClassifyCliFailure(
+        AgyCliResult result,
+        bool isNetworkAvailable = true,
+        bool isDesktopAppDetected = false)
     {
         var combined = BuildCombinedDetails(result.ErrorMessage, result.StandardError, result.StandardOutput);
         var concise = FirstNonEmpty(
@@ -34,7 +37,7 @@ public static class QuotaErrorClassifier
             case QuotaErrorKind.InvalidCustomPath:
                 return CreateInvalidCustomPath(combined);
             case QuotaErrorKind.CliNotInstalled:
-                return CreateCliNotInstalled(combined);
+                return CreateCliNotInstalled(combined, isDesktopAppDetected);
             case QuotaErrorKind.ProcessLaunchFailed:
                 return CreateProcessLaunchFailed(concise, combined);
             case QuotaErrorKind.Cancelled:
@@ -62,7 +65,7 @@ public static class QuotaErrorClassifier
                 return CreateParseError(concise, combined);
         }
 
-        var classified = ClassifyByText(combined, isNetworkAvailable);
+        var classified = ClassifyByText(combined, isNetworkAvailable, isDesktopAppDetected);
         if (classified is not null)
         {
             return classified;
@@ -89,7 +92,7 @@ public static class QuotaErrorClassifier
             cliResult?.StandardError,
             cliResult?.StandardOutput);
 
-        var classified = ClassifyByText(combined, isNetworkAvailable);
+        var classified = ClassifyByText(combined, isNetworkAvailable, isDesktopAppDetected: false);
         if (classified is not null)
         {
             return classified;
@@ -136,7 +139,10 @@ public static class QuotaErrorClassifier
         return sb.ToString().Trim();
     }
 
-    private static QuotaErrorInfo? ClassifyByText(string combined, bool isNetworkAvailable)
+    private static QuotaErrorInfo? ClassifyByText(
+        string combined,
+        bool isNetworkAvailable,
+        bool isDesktopAppDetected = false)
     {
         if (string.IsNullOrWhiteSpace(combined))
         {
@@ -156,7 +162,7 @@ public static class QuotaErrorClassifier
             "win32 error 2",
             "enoent"))
         {
-            return CreateCliNotInstalled(combined);
+            return CreateCliNotInstalled(combined, isDesktopAppDetected);
         }
 
         if (ContainsAny(
@@ -293,16 +299,28 @@ public static class QuotaErrorClassifier
             "Bad path",
             IsTransient: false);
 
-    private static QuotaErrorInfo CreateCliNotInstalled(string details) =>
-        new(
-            QuotaErrorKind.CliNotInstalled,
-            "Antigravity CLI not found",
-            "agy.exe could not be found on this PC.",
-            "Install Antigravity CLI and ensure it is on PATH or in %LOCALAPPDATA%\\agy\\bin\\agy.exe.",
-            details,
-            "No CLI",
-            IsTransient: false,
-            RecommendedAction: QuotaErrorActionKind.InstallCli);
+    private static QuotaErrorInfo CreateCliNotInstalled(string details, bool isDesktopAppDetected = false) =>
+        isDesktopAppDetected
+            ? new QuotaErrorInfo(
+                QuotaErrorKind.CliNotInstalled,
+                "Antigravity CLI needed (one-time setup)",
+                "Antigravity Desktop App was found, but the official agy CLI is required to read your quota privately without accessing app credentials.",
+                "Install the agy CLI once and sign in with the same Google account — your shared quota will appear automatically.",
+                details,
+                "No CLI",
+                IsTransient: false,
+                RecommendedAction: QuotaErrorActionKind.InstallCli,
+                IsDesktopAppDetected: true)
+            : new QuotaErrorInfo(
+                QuotaErrorKind.CliNotInstalled,
+                "Antigravity CLI not found",
+                "agy.exe could not be found on this PC.",
+                "Install Antigravity CLI and ensure it is on PATH or in %LOCALAPPDATA%\\agy\\bin\\agy.exe.",
+                details,
+                "No CLI",
+                IsTransient: false,
+                RecommendedAction: QuotaErrorActionKind.InstallCli,
+                IsDesktopAppDetected: false);
 
     private static QuotaErrorInfo CreateProcessLaunchFailed(string summary, string details) =>
         new(

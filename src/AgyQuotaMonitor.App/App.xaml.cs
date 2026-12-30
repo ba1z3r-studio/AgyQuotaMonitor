@@ -137,7 +137,9 @@ public partial class App : Application
             isOnBattery: () => Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline,
             appVersion: AppVersionInfo.DisplayVersion,
             onError: (src, ex) => DiagnosticLogger.LogException(src, ex),
-            connectivityChecker: _connectivityChecker);
+            connectivityChecker: _connectivityChecker,
+            isDesktopAppInstalled: AgyCliRunner.IsAntigravityDesktopAppInstalled,
+            isCliInstalled: customPath => AgyCliRunner.ResolveExecutablePath(customPath) is not null);
 
         if (!isIsolated)
         {

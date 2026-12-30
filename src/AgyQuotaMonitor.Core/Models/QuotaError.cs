@@ -31,7 +31,8 @@ public sealed record QuotaErrorInfo(
     string TechnicalDetails,
     string ShortPillText,
     bool IsTransient,
-    QuotaErrorActionKind RecommendedAction = QuotaErrorActionKind.None)
+    QuotaErrorActionKind RecommendedAction = QuotaErrorActionKind.None,
+    bool IsDesktopAppDetected = false)
 {
     public string MachineCode => Kind switch
     {

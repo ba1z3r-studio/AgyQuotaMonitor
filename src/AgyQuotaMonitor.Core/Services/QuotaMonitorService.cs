@@ -8,6 +8,7 @@ public sealed class QuotaMonitorService : IDisposable
     private static readonly TimeSpan ResetBoundaryGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaxResetScheduleHorizon = TimeSpan.FromHours(24);
     private static readonly TimeSpan DisposeWaitTimeout = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan DefaultCliInstallWatchInterval = TimeSpan.FromSeconds(5);
 
     private readonly IAgyCliRunner _cliRunner;
     private readonly SettingsStore _settingsStore;
@@ -16,6 +17,9 @@ public sealed class QuotaMonitorService : IDisposable
     private readonly EventHandler<bool>? _connectivityChangedHandler;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Func<bool> _isOnBattery;
+    private readonly Func<bool>? _isDesktopAppInstalled;
+    private readonly Func<string?, bool>? _isCliInstalled;
+    private readonly TimeSpan _cliInstallWatchInterval;
     private readonly Action<string, Exception>? _onError;
     private readonly string _appVersion;
 
@@ -36,6 +40,7 @@ public sealed class QuotaMonitorService : IDisposable
     private TimeSpan? _activePollDelay;
     private CancellationTokenSource? _loopCts;
     private Timer? _resetBoundaryTimer;
+    private Timer? _cliInstallWatchTimer;
     private TimeSpan _adaptiveWait;
     private int _disposed;
 
@@ -48,7 +53,10 @@ public sealed class QuotaMonitorService : IDisposable
         Func<bool>? isOnBattery = null,
         string? appVersion = null,
         Action<string, Exception>? onError = null,
-        INetworkConnectivityChecker? connectivityChecker = null)
+        INetworkConnectivityChecker? connectivityChecker = null,
+        Func<bool>? isDesktopAppInstalled = null,
+        Func<string?, bool>? isCliInstalled = null,
+        TimeSpan? cliInstallWatchInterval = null)
     {
         _cliRunner = cliRunner;
         _settingsStore = settingsStore;
@@ -57,6 +65,11 @@ public sealed class QuotaMonitorService : IDisposable
         HistoryStore = historyStore ?? new QuotaHistoryStore();
         _statusExporter = statusExporter ?? new StatusJsonExporter();
         _isOnBattery = isOnBattery ?? (() => false);
+        _isDesktopAppInstalled = isDesktopAppInstalled;
+        _isCliInstalled = isCliInstalled;
+        _cliInstallWatchInterval = cliInstallWatchInterval.HasValue && cliInstallWatchInterval.Value > TimeSpan.Zero
+            ? cliInstallWatchInterval.Value
+            : DefaultCliInstallWatchInterval;
         _onError = onError;
         _appVersion = string.IsNullOrWhiteSpace(appVersion)
             ? typeof(QuotaMonitorService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0"
@@ -265,7 +278,8 @@ public sealed class QuotaMonitorService : IDisposable
                 if (!cliResult.IsSuccess)
                 {
                     var isOnline = _connectivityChecker?.IsNetworkAvailable() ?? true;
-                    var errInfo = QuotaErrorClassifier.ClassifyCliFailure(cliResult, isOnline);
+                    var desktopAppDetected = _isDesktopAppInstalled?.Invoke() ?? false;
+                    var errInfo = QuotaErrorClassifier.ClassifyCliFailure(cliResult, isOnline, desktopAppDetected);
                     RecordFailure(errInfo, now);
                     return;
                 }
@@ -303,6 +317,7 @@ public sealed class QuotaMonitorService : IDisposable
                     EvaluateAlertsLocked(newSnapshot, latestSettings, lowAlerts, criticalAlerts, resetAlerts);
                 }
 
+                StopCliInstallWatch();
                 _settingsStore.SaveCachedSnapshot(newSnapshot);
                 HistoryStore.RecordSnapshot(newSnapshot);
                 ScheduleResetBoundaryRefresh(newSnapshot);
@@ -378,10 +393,72 @@ public sealed class QuotaMonitorService : IDisposable
             }
         }
 
+        if (errInfo.Kind == QuotaErrorKind.CliNotInstalled)
+        {
+            StartCliInstallWatch();
+        }
+        else
+        {
+            StopCliInstallWatch();
+        }
+
         if (curSettings.ExportStatusJson)
         {
             _statusExporter.Export(cachedSnap, HistoryStore, _appVersion, cachedSnap is not null, errInfo.Summary, now, errInfo);
         }
+    }
+
+    private void StartCliInstallWatch()
+    {
+        if (_isCliInstalled is null)
+        {
+            return;
+        }
+
+        lock (_timerLock)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            _cliInstallWatchTimer ??= new Timer(_ => CheckForInstalledCli(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _cliInstallWatchTimer.Change(_cliInstallWatchInterval, _cliInstallWatchInterval);
+        }
+    }
+
+    private void StopCliInstallWatch()
+    {
+        lock (_timerLock)
+        {
+            _cliInstallWatchTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void CheckForInstalledCli()
+    {
+        if (IsDisposed || _isCliInstalled is null)
+        {
+            return;
+        }
+
+        var installed = false;
+        try
+        {
+            installed = _isCliInstalled(Settings.CustomAgyPath);
+        }
+        catch
+        {
+            // Keep watching until next tick
+        }
+
+        if (!installed)
+        {
+            return;
+        }
+
+        StopCliInstallWatch();
+        TriggerBackgroundRefresh();
     }
 
     private void OnConnectivityChanged(object? sender, bool isOnline)
@@ -742,6 +819,8 @@ public sealed class QuotaMonitorService : IDisposable
             _loopCts = null;
             _resetBoundaryTimer?.Dispose();
             _resetBoundaryTimer = null;
+            _cliInstallWatchTimer?.Dispose();
+            _cliInstallWatchTimer = null;
         }
 
         var acquired = false;
