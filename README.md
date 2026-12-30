@@ -6,11 +6,11 @@
 
 <p align="center">
   <strong>Live 5-hour &amp; weekly Antigravity quota monitoring right on your Windows 10/11 taskbar.</strong><br />
-  Free &amp; open-source · v1.4.1 · Windows 10/11 (x64) · .NET 10 Bundled · SLSA-Attested · VirusTotal Verified
+  Free &amp; open-source · v1.5.0 · Windows 10/11 (x64) · .NET 10 Bundled · SLSA-Attested · VirusTotal Verified
 </p>
 
 <p align="center">
-  <a href="https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest"><strong>Download Latest (v1.4.1)</strong></a>
+  <a href="https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest"><strong>Download Latest (v1.5.0)</strong></a>
   ·
   <a href="#features">Features</a>
   ·
@@ -57,20 +57,20 @@ Stop opening a terminal just to check how much Antigravity quota you have left. 
 - **1-click flyout with burn-rate analytics & sparklines:** Inspect **5-Hour Limit** and **Weekly Limit** breakdowns for both **Gemini** and **Claude/GPT** model groups with `Healthy` / `Low` / `Critical` bars, local reset countdowns, **burn-rate pace & depletion ETAs**, and **7-day rolling usage sparklines**.
 - **Remaining % or Used % mode:** Switch anytime between **Remaining %** (`100% → 0%`) and **Used %** (`0% → 100%`) across the flyout, taskbar pill, tray icon, and tooltip.
 - **Adaptive monitoring & proactive alerts:** Refreshes automatically when you finish an `agy` turn (passive activity watcher), right when a reset window expires, on wake-from-sleep, or when opening the flyout. **Smart (Auto)** cadence speeds up to `1m` during active use and backs off when idle or on battery. Includes one-time balloon alerts for **Low** (`20%`/`10%`), **Critical** (`10%`/`5%`), and **Quota Reset** recovery.
-- **Resilient offline & error handling (10 handlers):** Performs an instant local network pre-flight check before spawning `agy.exe`, auto-recovers on reconnect, and classifies failures cleanly across the tray icon (`OFF` / status dot), taskbar pill, and amber/red flyout banners — covering **Offline**, **No CLI** (with `Install CLI` button), **Bad path**, **Sign in** (with `Copy 'agy login'` button), **Server unavailable**, **Rate limited**, **Timeout**, **Launch error**, **Parse error**, and **Unknown** — always preserving your last cached snapshot with `Copy Details`.
+- **Resilient offline & error handling (10 handlers):** Performs an instant local network pre-flight check before spawning `agy.exe`, auto-recovers on reconnect, detects the Antigravity Desktop App when `agy.exe` is missing (auto-watching for installation with safe setup actions), and classifies failures cleanly across the tray icon (`OFF` / status dot), taskbar pill, and amber/red flyout banners — covering **Offline**, **No CLI** (`Install CLI` / `Copy Install Cmd`), **Bad path**, **Sign in** (`Open 'agy login'` / `Copy 'agy login'`), **Server unavailable**, **Rate limited**, **Timeout**, **Launch error**, **Parse error**, and **Unknown** — always preserving your last cached snapshot with `Copy Details`.
 - **Local `status.json` export:** Writes machine-readable `%LOCALAPPDATA%\AgyQuotaMonitor\status.json` (including `status`, `errorKind`, and per-bucket analytics) for shell prompts, Stream Deck, or OBS without spawning `agy.exe`.
 - **Native Fluent 2 UI & tray styles:** Follow Windows **System**, **Light**, or **Dark** themes automatically with slim scrollbars, animated toggle switches, **Badge** or **240° Radial Fuel Gauge** tray icons, optional **Start with Windows**, passive GitHub update checks, and full keyboard navigation (`F5`/`Ctrl+R`, `Esc`, `Tab`).
 
 ## Quick Install
 
 ### Option 1: Windows Setup Installer (Recommended)
-1. Download **`AgyQuotaMonitor-Setup-v1.4.1.exe`** from [GitHub Releases (Latest)](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
+1. Download **`AgyQuotaMonitor-Setup-v1.5.0.exe`** from [GitHub Releases (Latest)](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
 2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\AgyQuotaMonitor\` — no administrator prompt required.
 3. Keep **"Start Antigravity Quota Monitor automatically when Windows starts"** checked so it runs quietly on login.
 4. Uninstall anytime via **Windows Settings > Apps > Installed apps**.
 
 ### Option 2: Portable ZIP (No Installer)
-Download **`AgyQuotaMonitor-v1.4.1-win-x64.zip`**, extract it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is bundled inside.
+Download **`AgyQuotaMonitor-v1.5.0-win-x64.zip`**, extract it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is bundled inside.
 
 ## Requirements
 
@@ -87,8 +87,8 @@ Download **`AgyQuotaMonitor-v1.4.1-win-x64.zip`**, extract it anywhere, and run 
 
 | Artifact | Size | SHA-256 | VirusTotal |
 | --- | --- | --- | --- |
-| `AgyQuotaMonitor-Setup-v1.4.1.exe` | 67.7 MB | `46726D67B555B191227CA208F3BD29A9FA788CFE87F4A2116460D06044BAE976` | **`0/69`** (`0` malicious, `0` suspicious, `1` timeout) — [View Report](https://www.virustotal.com/gui/file/46726d67b555b191227ca208f3bd29a9fa788cfe87f4a2116460d06044bae976) |
-| `AgyQuotaMonitor-v1.4.1-win-x64.zip` | 68.2 MB | `C354969102D077D00C42585DBB6EE0772DDC2E3AAE9F08B5A120654DD1A6886D` | **`0/66`** (`0` malicious, `0` suspicious, `2` timeout) — [View Report](https://www.virustotal.com/gui/file/c354969102d077d00c42585dbb6ee0772ddc2e3aae9f08b5a120654dd1a6886d) |
+| `AgyQuotaMonitor-Setup-v1.5.0.exe` | 67.7 MB | `AA03B817ACB02FECCACFA8EFCCE7A90E648DF3AB2988846420608CB7A0A9D88C` | **`0/69`** (`0` malicious, `0` suspicious, `1` timeout) — [View Report](https://www.virustotal.com/gui/file/aa03b817acb02feccacfa8efcce7a90e648df3ab2988846420608cb7a0a9d88c) |
+| `AgyQuotaMonitor-v1.5.0-win-x64.zip` | 68.2 MB | `6D98A183E7DA6CF2F2097906918839C1F3733E8ADE0B0943AC8418E442BDD8A8` | **`0/59`** (`0` malicious, `0` suspicious, `1` timeout) — [View Report](https://www.virustotal.com/gui/file/6d98a183e7da6cf2f2097906918839c1f3733e8ade0b0943ac8418e442bdd8a8) |
 
 Verify locally against the BOM-less `SHA256SUMS.txt` attached to the release or with `gh attestation verify`.
 
@@ -116,7 +116,7 @@ Start-Process src\AgyQuotaMonitor.App\bin\Release\net10.0-windows\AgyQuotaMonito
 ## FAQ
 
 ### Why do I need the `agy` CLI if I already have the Antigravity Desktop App?
-The Antigravity Desktop App does not bundle `agy.exe` or expose a documented local quota API. For your privacy and Google Antigravity ToS compliance, **Antigravity Quota Monitor never reads app credentials, cookies, or session files** — it only runs the official `agy.exe usage --json` command locally. Installing `agy` once (`irm https://antigravity.google/cli/install.ps1 | iex`) and running `agy login` with the same Google account tracks your shared quota across both the Desktop App and CLI. *(On `main` / upcoming `v1.5.0`, the app automatically detects the Desktop App, offers quick setup actions, and switches to live monitoring as soon as `agy.exe` is installed.)*
+The Antigravity Desktop App does not bundle `agy.exe` or expose a documented local quota API. For your privacy and Google Antigravity ToS compliance, **Antigravity Quota Monitor never reads app credentials, cookies, or session files** — it only runs the official `agy.exe usage --json` command locally. Installing `agy` once (`irm https://antigravity.google/cli/install.ps1 | iex`) and running `agy login` with the same Google account tracks your shared quota across both the Desktop App and CLI. Starting in **v1.5.0**, the app automatically detects the Desktop App, offers quick setup actions (`Install CLI`, `Copy Install Cmd`, `Open 'agy login'`), and switches to live monitoring as soon as `agy.exe` is installed.
 
 ### Does it work on all Antigravity plans (Free, Plus, Pro, Ultra, Team)?
 Yes. The monitor does not hardcode plan tiers or credit caps — it dynamically displays whatever model groups, remaining/used percentages, and reset timers your local `agy usage --json` reports for your signed-in account.
