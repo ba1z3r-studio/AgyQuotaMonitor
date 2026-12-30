@@ -1,68 +1,102 @@
-# Antigravity Quota Monitor
+<p align="center">
+  <img src="docs/assets/app-logo.png" alt="Antigravity Quota Monitor Logo" width="88" />
+</p>
 
-Stop opening a terminal just to check how much Antigravity quota you have left. **Antigravity Quota Monitor** puts a tiny, quiet meter in your Windows taskbar hidden icons menu (`^`) so you can check your **5-hour** and **weekly** limits in one click.
+<h1 align="center">Antigravity Quota Monitor</h1>
+
+<p align="center">
+  <strong>Live 5-hour &amp; weekly Antigravity quota monitoring right on your Windows 10/11 taskbar.</strong><br />
+  Free &amp; open-source · v1.4.1 · Windows 10/11 (x64) · .NET 10 Bundled · SLSA-Attested · VirusTotal Verified
+</p>
+
+<p align="center">
+  <a href="https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest"><strong>Download Latest (v1.4.1)</strong></a>
+  ·
+  <a href="#features">Features</a>
+  ·
+  <a href="#requirements">Requirements</a>
+  ·
+  <a href="#privacy-trust--verification">Privacy &amp; Verification</a>
+</p>
+
+---
+
+## Overview
+
+Stop opening a terminal just to check how much Antigravity quota you have left. **Antigravity Quota Monitor** lives quietly in your Windows system tray and optionally docks a compact pill directly on your taskbar — giving you instant visibility into your **5-hour** and **weekly** usage limits, burn-rate pace, reset countdowns, and network/CLI health without ever touching your credentials.
+
+## Screenshots
 
 <p align="center">
   <strong>Docked Taskbar Pill (5h &amp; Weekly)</strong><br />
-  <img src="docs/screenshots/taskbar-pill.png" alt="Antigravity Quota Monitor Docked Taskbar Pill" width="420" />
+  <img src="docs/screenshots/taskbar-pill.png" alt="Antigravity Quota Monitor Docked Taskbar Pill" width="210" />
 </p>
 
-<table>
+<table align="center">
   <tr>
     <td align="center"><strong>Dark Mode</strong></td>
     <td align="center"><strong>Light Mode</strong></td>
-    <td align="center"><strong>Inline Settings</strong></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/flyout-dark.png" alt="Antigravity Quota Monitor Dark Mode" width="280" /></td>
-    <td><img src="docs/screenshots/flyout-light.png" alt="Antigravity Quota Monitor Light Mode" width="280" /></td>
-    <td><img src="docs/screenshots/flyout-settings.png" alt="Antigravity Quota Monitor Settings" width="280" /></td>
+    <td><img src="docs/screenshots/flyout-dark.png" alt="Antigravity Quota Monitor Dark Mode" width="320" /></td>
+    <td><img src="docs/screenshots/flyout-light.png" alt="Antigravity Quota Monitor Light Mode" width="320" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Inline Settings</strong></td>
+    <td align="center"><strong>Offline &amp; Error Handling</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/flyout-settings.png" alt="Antigravity Quota Monitor Inline Settings" width="320" /></td>
+    <td><img src="docs/screenshots/flyout-error-handling.png" alt="Antigravity Quota Monitor Error Banner with Cached Data" width="320" /></td>
   </tr>
 </table>
 
-## What It Does
+## Features
 
-- **Docked Windows 11 taskbar pill (5h &amp; Weekly):** Displays live **5h** and **Wk** percentages with color-coded health micro-bars right next to your system tray (`Near Tray` or `Left`). Left-click to open the flyout above it, right-click for quick actions, and it automatically hides for fullscreen apps and auto-hidden taskbars.
-- **Lives quietly in your taskbar tray:** Sits inside the hidden icons menu (`^`) with a live **Badge** or **240° Radial Fuel Gauge** icon (and you can drag it onto the main taskbar if you want it always visible).
-- **1-click quota breakdown + burn analytics:** Click the tray icon to see your **5-Hour Limit** and **Weekly Limit** for both Gemini and Claude/GPT models, color-coded health status (`Healthy`, `Low`, `Critical`), local reset countdowns, **burn-rate pace indicators** (`On pace`, `Burning fast`, or depletion ETA), and **mini usage sparklines**.
-- **Real-time smart monitoring:** Automatically refreshes when you finish an `agy` turn (via passive directory activity watching), right when a reset window expires, on laptop wake-from-sleep, or when opening the flyout — plus **Smart (Auto)** adaptive cadence that speeds up to `1m` during active use and backs off when idle or on battery.
-- **Used or Remaining mode:** Switch anytime between **Remaining %** (`100%` down to `0%`) and **Used %** (`0%` up to `100%`) across the flyout, tray icon, and tooltip.
-- **Two-stage & reset alerts:** Get one-time balloon notifications for **Low** (`20%`/`10%`), **Critical** (`10%`/`5%`), and **Quota Reset** recovery, plus a passive check for new GitHub releases.
-- **Offline & error resilience:** Detects lost internet connections before spawning `agy.exe`, surfaces clear warning/error states (`Offline`, `No CLI`, `Sign in`, `Server !`, `Limit !`, `Timeout`) across the tray icon, taskbar pill, and flyout with contextual actions, backs off cleanly on failures, and auto-recovers on reconnect.
-- **Local `status.json` export:** Writes machine-readable `%LOCALAPPDATA%\AgyQuotaMonitor\status.json` (including `status` and `errorKind`) on each refresh for shell prompts, Stream Deck, or OBS without spawning `agy.exe`.
-- **Starts with Windows &amp; modernized Fluent 2 UI:** Keep startup enabled during install (or toggle it anytime), follow Windows Light/Dark theme automatically with slim pill scrollbars, animated toggle switches, and theme-aware tooltips and context menus, and press `F5`/`Ctrl+R` to refresh, `Esc` to close, or `Tab` to move through every control.
+- **Docked Windows 11 taskbar pill:** Shows live **5h** and **Wk** percentages with color-coded micro health bars right next to your tray (`Near Tray` or `Left`). Left-click to open the flyout, right-click for quick actions, and it automatically hides for fullscreen apps and auto-hidden taskbars.
+- **1-click flyout with burn-rate analytics & sparklines:** Inspect **5-Hour Limit** and **Weekly Limit** breakdowns for both **Gemini** and **Claude/GPT** model groups with `Healthy` / `Low` / `Critical` bars, local reset countdowns, **burn-rate pace & depletion ETAs**, and **7-day rolling usage sparklines**.
+- **Remaining % or Used % mode:** Switch anytime between **Remaining %** (`100% → 0%`) and **Used %** (`0% → 100%`) across the flyout, taskbar pill, tray icon, and tooltip.
+- **Adaptive monitoring & proactive alerts:** Refreshes automatically when you finish an `agy` turn (passive activity watcher), right when a reset window expires, on wake-from-sleep, or when opening the flyout. **Smart (Auto)** cadence speeds up to `1m` during active use and backs off when idle or on battery. Includes one-time balloon alerts for **Low** (`20%`/`10%`), **Critical** (`10%`/`5%`), and **Quota Reset** recovery.
+- **Resilient offline & error handling (10 handlers):** Performs an instant local network pre-flight check before spawning `agy.exe`, auto-recovers on reconnect, and classifies failures cleanly across the tray icon (`OFF` / status dot), taskbar pill, and amber/red flyout banners — covering **Offline**, **No CLI** (with `Install CLI` button), **Bad path**, **Sign in** (with `Copy 'agy login'` button), **Server unavailable**, **Rate limited**, **Timeout**, **Launch error**, **Parse error**, and **Unknown** — always preserving your last cached snapshot with `Copy Details`.
+- **Local `status.json` export:** Writes machine-readable `%LOCALAPPDATA%\AgyQuotaMonitor\status.json` (including `status`, `errorKind`, and per-bucket analytics) for shell prompts, Stream Deck, or OBS without spawning `agy.exe`.
+- **Native Fluent 2 UI & tray styles:** Follow Windows **System**, **Light**, or **Dark** themes automatically with slim scrollbars, animated toggle switches, **Badge** or **240° Radial Fuel Gauge** tray icons, optional **Start with Windows**, passive GitHub update checks, and full keyboard navigation (`F5`/`Ctrl+R`, `Esc`, `Tab`).
 
-## Quick Install (Windows 10 / 11)
+## Quick Install
 
-1. Download **`AgyQuotaMonitor-Setup-v1.4.1.exe`** from [GitHub Releases](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
-2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\AgyQuotaMonitor\` (no admin prompt required).
-3. Leave **"Start Antigravity Quota Monitor automatically when Windows starts"** checked so it runs in the background after restarts.
-4. Need to remove it later? Uninstall **Antigravity Quota Monitor** anytime from **Windows Settings > Apps > Installed apps**.
+### Option 1: Windows Setup Installer (Recommended)
+1. Download **`AgyQuotaMonitor-Setup-v1.4.1.exe`** from [GitHub Releases (Latest)](https://github.com/ba1z3r-studio/AgyQuotaMonitor/releases/latest).
+2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\AgyQuotaMonitor\` — no administrator prompt required.
+3. Keep **"Start Antigravity Quota Monitor automatically when Windows starts"** checked so it runs quietly on login.
+4. Uninstall anytime via **Windows Settings > Apps > Installed apps**.
 
-### Portable Option (No Installer)
+### Option 2: Portable ZIP (No Installer)
+Download **`AgyQuotaMonitor-v1.4.1-win-x64.zip`**, extract it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is bundled inside.
 
-Prefer not to install anything? Download **`AgyQuotaMonitor-v1.4.1-win-x64.zip`**, unzip it anywhere, and run `AgyQuotaMonitor.exe`. The .NET 10 runtime is already bundled inside.
+## Requirements
 
-### Requirements
+- **OS:** Windows 10 or Windows 11 (64-bit / `x64`)
+- **CLI:** [Antigravity CLI (`agy`)](https://antigravity.google) installed and signed in (`agy login`)
+- **Runtime:** None required (.NET 10 is self-contained inside both downloads)
+- **Permissions:** Standard user account (no Admin / UAC prompt)
 
-- Windows 10 or Windows 11 (x64)
-- [Antigravity CLI (`agy`)](https://antigravity.google) installed and signed in (`agy login`)
+## Privacy, Trust & Verification
 
-## Privacy & Trust (VirusTotal Verified)
+- **Zero credential access:** Never reads Antigravity tokens, cookies, or session files. It runs your own local `agy.exe usage --json` silently inside a headless Windows Pseudo Console (`ConPTY`) with Job Object child cleanup — zero flashing terminals and zero lingering processes.
+- **Local storage only:** Preferences (`settings.json`), cached snapshot (`cache.json`), 7-day rolling history (`history.json`), and optional `status.json` stay strictly under `%LOCALAPPDATA%\AgyQuotaMonitor\`.
+- **CI-built, SLSA-attested & VirusTotal scanned:**
 
-- **No password or token access:** The app never reads Antigravity credential, cookie, or session files. It runs your own local `agy.exe usage --json` silently inside a headless Windows Pseudo Console (`ConPTY`) with Job Object child cleanup — zero flashing terminal windows, zero Admin/UAC prompts, and zero lingering background processes.
-- **Local storage only:** Your preferences (`settings.json`), last quota snapshot (`cache.json`), 7-day rolling history (`history.json`), and optional status export (`status.json`) stay on your PC under `%LOCALAPPDATA%\AgyQuotaMonitor\`.
-- **Open source, SLSA-attested & scanned:** Every release is built in GitHub Actions with SLSA build provenance attestations from this public source code and scanned on VirusTotal:
-  - **Portable ZIP** (`AgyQuotaMonitor-v1.4.1-win-x64.zip`, `0/66` detections — `0` malicious, `0` suspicious, `2` timeout): [View VirusTotal Report](https://www.virustotal.com/gui/file/c354969102d077d00c42585dbb6ee0772ddc2e3aae9f08b5a120654dd1a6886d)
-    - SHA-256: `C354969102D077D00C42585DBB6EE0772DDC2E3AAE9F08B5A120654DD1A6886D`
-  - **Windows Setup Installer** (`AgyQuotaMonitor-Setup-v1.4.1.exe`, `0/69` detections — `0` malicious, `0` suspicious, `1` timeout): [View VirusTotal Report](https://www.virustotal.com/gui/file/46726d67b555b191227ca208f3bd29a9fa788cfe87f4a2116460d06044bae976)
-    - SHA-256: `46726D67B555B191227CA208F3BD29A9FA788CFE87F4A2116460D06044BAE976`
+| Artifact | Size | SHA-256 | VirusTotal |
+| --- | --- | --- | --- |
+| `AgyQuotaMonitor-Setup-v1.4.1.exe` | 67.7 MB | `46726D67B555B191227CA208F3BD29A9FA788CFE87F4A2116460D06044BAE976` | **`0/69`** (`0` malicious, `0` suspicious, `1` timeout) — [View Report](https://www.virustotal.com/gui/file/46726d67b555b191227ca208f3bd29a9fa788cfe87f4a2116460d06044bae976) |
+| `AgyQuotaMonitor-v1.4.1-win-x64.zip` | 68.2 MB | `C354969102D077D00C42585DBB6EE0772DDC2E3AAE9F08B5A120654DD1A6886D` | **`0/66`** (`0` malicious, `0` suspicious, `2` timeout) — [View Report](https://www.virustotal.com/gui/file/c354969102d077d00c42585dbb6ee0772ddc2e3aae9f08b5a120654dd1a6886d) |
+
+Verify locally against the BOM-less `SHA256SUMS.txt` attached to the release or with `gh attestation verify`.
 
 ## Architecture & Stack
 
-- **`src/AgyQuotaMonitor.Core` (`net10.0`):** Pure core library handling `agy usage --json` parsing, burn-rate analytics, formatting, taskbar layout geometry, adaptive polling services, and the headless ConPTY + Job Object process runner (`Services/WindowsHeadlessProcessRunner.cs`) — verified by `tests/AgyQuotaMonitor.Core.Tests`.
-- **`src/AgyQuotaMonitor.App` (`net10.0-windows`, WPF + WinForms tray interop):** Docked Windows 11 taskbar pill, Light/Dark flyout UI, theme-aware tray context menu, 240° radial fuel gauge renderer, and DWM/taskbar interop (`Interop/`) — verified by `tests/AgyQuotaMonitor.App.Tests`.
-- **`installer/AgyQuotaMonitor.iss` & `.github/workflows/ci-release.yml`:** Per-user Inno Setup installer and SHA-pinned, least-privilege self-contained portable `win-x64` release pipeline.
+- **`src/AgyQuotaMonitor.Core` (`net10.0`):** `agy usage --json` parser, burn-rate analytics, formatting, taskbar geometry, adaptive cadence, network connectivity probe, structured error classifier, and headless ConPTY + Job Object runner — tested by `tests/AgyQuotaMonitor.Core.Tests`.
+- **`src/AgyQuotaMonitor.App` (`net10.0-windows`, WPF + WinForms tray interop):** Docked taskbar pill, Light/Dark Fluent 2 flyout, theme-aware tray context menu, Badge/240° Radial Gauge renderer, and DWM/taskbar interop — tested by `tests/AgyQuotaMonitor.App.Tests`.
+- **`installer/AgyQuotaMonitor.iss` & `.github/workflows/ci-release.yml`:** Per-user Inno Setup installer (`zip` non-solid compression) and SHA-pinned, least-privilege self-contained `win-x64` CI/release pipeline.
 
 ## Build & Test From Source
 
@@ -73,7 +107,7 @@ dotnet build AgyQuotaMonitor.slnx -c Release
 dotnet test AgyQuotaMonitor.slnx -c Release
 ```
 
-Run from your build output:
+Run from build output:
 
 ```powershell
 Start-Process src\AgyQuotaMonitor.App\bin\Release\net10.0-windows\AgyQuotaMonitor.exe -ArgumentList "--show"
@@ -81,8 +115,9 @@ Start-Process src\AgyQuotaMonitor.App\bin\Release\net10.0-windows\AgyQuotaMonito
 
 ## Quick Troubleshooting
 
-- **Seeing a sign-in error?** Open a terminal, run `agy login`, then click **Retry Now** in the flyout.
-- **Can't find the icon?** Click the `^` arrow near the Windows clock on your taskbar. You can drag the icon onto the taskbar if you want it permanently visible.
+- **Seeing `Sign in`?** Open a terminal, run `agy login`, then click **Retry Now** in the flyout.
+- **Seeing `Offline`?** Your cached quota stays visible and refreshes automatically once your connection returns.
+- **Can't find the tray icon?** Click the `^` chevron near the Windows clock (you can drag it onto the main taskbar for permanent visibility).
 
 ## License
 
