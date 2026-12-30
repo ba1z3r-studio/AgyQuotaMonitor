@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.2"
+  #define MyAppVersion "1.4.0"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\release\_stage_bin"
